@@ -1,0 +1,67 @@
+{
+  "dashboards": [
+    {
+      "id": "sales-analytics",
+      "name": "Satış Analitiği",
+      "description": "Satış verilerinin görselleştirilmesi",
+      "script": "sales_dashboard.py",
+      "output": "sales_dashboard.html",
+      "icon": "TrendingUp",
+      "category": "analytics",
+      "refreshInterval": 3600,
+      "enabled": true,
+      "order": 1
+    },
+    {
+      "id": "task-metrics",
+      "name": "Görev Metrikleri",
+      "description": "Görev tamamlanma ve performans metrikleri",
+      "script": "task_metrics.py",
+      "output": "task_metrics.html",
+      "icon": "BarChart2",
+      "category": "tasks",
+      "refreshInterval": 1800,
+      "enabled": true,
+      "order": 2
+    },
+    {
+      "id": "team-performance",
+      "name": "Takım Performansı",
+      "description": "Takım üyelerinin performans analizi",
+      "script": "team_performance.py",
+      "output": "team_performance.html",
+      "icon": "Users",
+      "category": "team",
+      "refreshInterval": 7200,
+      "enabled": true,
+      "order": 3
+    }
+  ],
+  "categories": [
+    {
+      "id": "analytics",
+      "name": "Analitik",
+      "color": "#3B82F6"
+    },
+    {
+      "id": "tasks",
+      "name": "Görevler",
+      "color": "#10B981"
+    },
+    {
+      "id": "team",
+      "name": "Takım",
+      "color": "#8B5CF6"
+    },
+    {
+      "id": "custom",
+      "name": "Özel",
+      "color": "#F59E0B"
+    }
+  ],
+  "settings": {
+    "pythonPath": "python",
+    "autoRefresh": true,
+    "defaultCategory": "custom"
+  }
+}

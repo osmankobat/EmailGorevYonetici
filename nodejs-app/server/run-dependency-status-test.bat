@@ -1,0 +1,3 @@
+@echo off
+echo Running Dependency Status Property Tests...
+npx cross-env NODE_OPTIONS=--experimental-vm-modules jest --testPathPattern=tasks-dependencies-status

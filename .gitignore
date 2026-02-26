@@ -1,0 +1,96 @@
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Database
+*.db
+data/*.db
+
+# Google credentials
+token.json
+credentials.json
+
+# Node.js
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Build output
+dist/
+build/
+
+# Uploads & Logs
+uploads/
+logs/
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual Environment
+venv/
+env/
+ENV/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Attachments & uploads (binary, large)
+data/attachments/
+uploads/
+
+# FreeFileSync
+sync.ffs_db
+sync.ffs_lock
+
+# Prisma dev database
+*.db-journal
+prisma/dev.db
+
+# Tool caches
+.serena/
+.claude/
+.kiro/
+.orchids/
+.roo/
+.session_context.json
+
+# Misc logs
+bulk_im_fix_log.txt
+delete_sagliki_im_log.txt
+delete_sorunlu_im_log.txt
+
+# Nul file (Windows artifact)
+nul
+
+# PNG screenshots
+*.png

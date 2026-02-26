@@ -1,0 +1,528 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id              Int       @id @default(autoincrement())
+  email           String    @unique
+  username        String    @unique
+  passwordHash    String
+  fullName        String?
+  role            String    @default("user")
+  isActive        Boolean   @default(true)
+  createdAt       DateTime  @default(now())
+  lastLogin       DateTime?
+  googleCredentials String?
+
+  // 2FA fields
+  twoFactorEnabled Boolean  @default(false)
+
+  // Email verification
+  emailVerified       Boolean   @default(false)
+  emailVerifyToken    String?
+  emailVerifyExpires  DateTime?
+
+  // Gmail sync fields
+  gmailConnectedAt  DateTime?
+  gmailAutoSync     Boolean   @default(false)
+  gmailSyncInterval Int       @default(30)
+
+  // Google Chat fields
+  chatCredentials  String?
+  chatConnectedAt  DateTime?
+
+  tasks               Task[]
+  notes               TaskNote[]
+  timeEntries         TimeEntry[]
+  filterSets          FilterSet[]
+  comments            Comment[]
+  activities          Activity[]
+  notifications       Notification[]
+  reportTemplates     ReportTemplate[]
+  assignedTasks       Task[]              @relation("AssignedTasks")
+  projects            Project[]
+  projectMembers      ProjectMember[]
+  refreshTokens       RefreshToken[]
+  otpCodes            OtpCode[]
+  emailSyncs          EmailSync[]
+  chatSpaces          ChatSpace[]
+  passwordResetTokens PasswordResetToken[]
+}
+
+model Project {
+  id          Int       @id @default(autoincrement())
+  name        String
+  description String?
+  color       String    @default("#3B82F6")
+  status      String    @default("active")
+  startDate   DateTime?
+  endDate     DateTime?
+  ownerId     Int
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  owner       User      @relation(fields: [ownerId], references: [id])
+  tasks       Task[]
+  members     ProjectMember[]
+
+  @@index([ownerId])
+  @@index([status])
+}
+
+model ProjectMember {
+  id        Int      @id @default(autoincrement())
+  projectId Int
+  userId    Int
+  role      String   @default("member")
+  createdAt DateTime @default(now())
+
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+  @@index([projectId])
+  @@index([userId])
+}
+
+model UserAchievement {
+  id          Int      @id @default(autoincrement())
+  userId      Int
+  badgeId     String
+  earnedAt    DateTime @default(now())
+
+  @@unique([userId, badgeId])
+  @@index([userId])
+}
+
+model UserStats {
+  id                Int      @id @default(autoincrement())
+  userId            Int      @unique
+  tasksCompleted    Int      @default(0)
+  currentStreak     Int      @default(0)
+  longestStreak     Int      @default(0)
+  lastActiveDate    DateTime?
+  totalTimeMinutes  Int      @default(0)
+  level             Int      @default(1)
+  xp                Int      @default(0)
+
+  @@index([userId])
+}
+
+model Task {
+  id              Int       @id @default(autoincrement())
+  title           String
+  description     String?
+  emailSubject    String?
+  emailFrom       String?
+  emailId         String?   @unique
+  dueDate         DateTime?
+  priority        String    @default("medium")
+  status          String    @default("pending")
+  category        String    @default("general")
+  confidence      Float     @default(0.5)
+  estimatedHours  Float     @default(0)
+  actualHours     Float     @default(0)
+  progress        Int       @default(0)
+  complexity      String    @default("unknown")
+  tags            String?
+  actionItems     String?
+  blocked         Boolean   @default(false)
+  blockerReason   String?
+  projectName     String?
+  milestone       String?
+  assigneeId      Int?
+  projectId       Int?
+  version         Int       @default(1)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  completedAt     DateTime?
+  startDate       DateTime?
+  source          String    @default("manual")
+
+  assignee        User?     @relation(fields: [assigneeId], references: [id])
+  project         Project?  @relation(fields: [projectId], references: [id])
+  notes           TaskNote[]
+  attachments     TaskAttachment[]
+  history         TaskHistory[]
+  subtasks        SubTask[]
+  timeEntries     TimeEntry[]
+  reminders       TaskReminder[]
+  taskTags        TaskTag[]
+  dependencies    TaskDependency[]    @relation("DependentTask")
+  dependedBy      TaskDependency[]    @relation("DependsOnTask")
+  comments        Comment[]
+  activities      Activity[]
+  notifications   Notification[]
+  assignedTo      User?               @relation("AssignedTasks", fields: [assigneeId], references: [id])
+  chatMessages    ChatMessage[]
+  
+  @@index([assigneeId])
+  @@index([status])
+  @@index([priority])
+  @@index([dueDate])
+  @@index([source])
+}
+
+model TaskNote {
+  id          Int      @id @default(autoincrement())
+  taskId      Int
+  content     String
+  noteType    String   @default("general")
+  createdById Int?
+  createdAt   DateTime @default(now())
+
+  task        Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  createdBy   User?    @relation(fields: [createdById], references: [id])
+
+  @@index([taskId])
+  @@index([createdById])
+}
+
+model TaskAttachment {
+  id          Int      @id @default(autoincrement())
+  taskId      Int
+  filename    String
+  filePath    String
+  fileSize    Int?
+  fileType    String?
+  uploadedBy  String?
+  description String?
+  uploadedAt  DateTime @default(now())
+
+  task        Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
+}
+
+model TaskHistory {
+  id                Int      @id @default(autoincrement())
+  taskId            Int
+  version           Int
+  changeType        String
+  fieldName         String?
+  oldValue          String?
+  newValue          String?
+  changeDescription String?
+  changedBy         String?
+  changedAt         DateTime @default(now())
+
+  task              Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
+  @@index([changedAt])
+}
+
+model SubTask {
+  id              Int       @id @default(autoincrement())
+  taskId          Int
+  title           String
+  description     String?
+  completed       Boolean   @default(false)
+  completedAt     DateTime?
+  orderIndex      Int       @default(0)
+  estimatedMinutes Int?
+  actualMinutes   Int?
+  createdAt       DateTime  @default(now())
+
+  task            Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
+}
+
+model TimeEntry {
+  id              Int       @id @default(autoincrement())
+  taskId          Int
+  userId          Int?
+  startTime       DateTime
+  endTime         DateTime?
+  durationMinutes Int?
+  description     String?
+  isRunning       Boolean   @default(false)
+  createdAt       DateTime  @default(now())
+
+  task            Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user            User?     @relation(fields: [userId], references: [id])
+
+  @@index([taskId])
+  @@index([userId])
+  @@index([isRunning])
+}
+
+model TaskReminder {
+  id           Int       @id @default(autoincrement())
+  taskId       Int
+  reminderTime DateTime
+  reminderType String    @default("notification")
+  message      String?
+  sent         Boolean   @default(false)
+  sentAt       DateTime?
+  createdAt    DateTime  @default(now())
+
+  task         Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
+  @@index([sent, reminderTime])
+}
+
+model Tag {
+  id        Int       @id @default(autoincrement())
+  name      String    @unique
+  color     String    @default("#3B82F6")
+  createdAt DateTime  @default(now())
+  
+  tasks     TaskTag[]
+}
+
+model TaskTag {
+  id        Int      @id @default(autoincrement())
+  taskId    Int
+  tagId     Int
+  createdAt DateTime @default(now())
+
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  tag       Tag      @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, tagId])
+  @@index([tagId])
+}
+
+model OtpCode {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  code      String
+  expiresAt DateTime
+  used      Boolean  @default(false)
+  attempts  Int      @default(0)
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+}
+
+model EmailSync {
+  id              Int      @id @default(autoincrement())
+  userId          Int?
+  emailsProcessed Int      @default(0)
+  tasksCreated    Int      @default(0)
+  status          String   @default("success")
+  errorMessage    String?
+  syncedAt        DateTime @default(now())
+  user            User?    @relation(fields: [userId], references: [id])
+  @@index([userId])
+}
+
+model GoogleChatEvent {
+  id          Int      @id @default(autoincrement())
+  eventTime   DateTime @default(now())
+  eventType   String?
+  spaceName   String?
+  senderName  String?
+  senderEmail String?
+  messageText String?
+  rawJson     String?
+  processed   Boolean  @default(false)
+}
+
+model TaskTemplate {
+  id              Int      @id @default(autoincrement())
+  name            String
+  description     String?
+  defaultTitle    String
+  defaultDesc     String?
+  priority        String   @default("medium")
+  category        String   @default("general")
+  estimatedHours  Float    @default(0)
+  subtasks        String?  // JSON array of subtask titles
+  tags            String?  // JSON array of tag names
+  createdById     Int?
+  createdAt       DateTime @default(now())
+}
+
+model RecurringTask {
+  id              Int       @id @default(autoincrement())
+  title           String
+  description     String?
+  priority        String    @default("medium")
+  category        String    @default("general")
+  frequency       String    // daily, weekly, monthly
+  dayOfWeek       Int?      // 0-6 for weekly
+  dayOfMonth      Int?      // 1-31 for monthly
+  time            String?   // HH:mm
+  assigneeId      Int?
+  isActive        Boolean   @default(true)
+  lastCreated     DateTime?
+  nextDue         DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@index([assigneeId])
+  @@index([isActive, nextDue])
+}
+
+model FilterSet {
+  id        Int      @id @default(autoincrement())
+  name      String
+  criteria  String   // JSON string
+  userId    Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@index([userId])
+}
+
+model TaskDependency {
+  id              Int      @id @default(autoincrement())
+  taskId          Int
+  dependsOnTaskId Int
+  type            String   @default("finish-to-start")
+  createdAt       DateTime @default(now())
+  
+  task            Task     @relation("DependentTask", fields: [taskId], references: [id], onDelete: Cascade)
+  dependsOnTask   Task     @relation("DependsOnTask", fields: [dependsOnTaskId], references: [id], onDelete: Cascade)
+  
+  @@unique([taskId, dependsOnTaskId])
+  @@index([taskId])
+  @@index([dependsOnTaskId])
+}
+
+model Comment {
+  id        Int      @id @default(autoincrement())
+  taskId    Int
+  userId    Int
+  content   String
+  mentions  String   @default("[]") // JSON array of user IDs
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@index([taskId])
+  @@index([userId])
+}
+
+model Activity {
+  id        Int      @id @default(autoincrement())
+  taskId    Int
+  userId    Int
+  action    String
+  changes   String   // JSON string
+  timestamp DateTime @default(now())
+  
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@index([taskId, timestamp])
+  @@index([userId])
+}
+
+model Notification {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  type      String
+  taskId    Int?
+  message   String
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+  
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  task      Task?    @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  
+  @@index([userId, read])
+  @@index([createdAt])
+}
+
+model ReportTemplate {
+  id        Int      @id @default(autoincrement())
+  name      String
+  userId    Int
+  metrics   String   // JSON array
+  filters   String   // JSON string
+  groupBy   String?
+  dateRange String   // JSON string
+  chartType String   @default("bar")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model PasswordResetToken {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  token     String   @unique
+  expiresAt DateTime
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([token])
+}
+
+model RefreshToken {
+  id         Int      @id @default(autoincrement())
+  userId     Int
+  token      String   @unique
+  deviceInfo String?
+  ipAddress  String?
+  userAgent  String?
+  expiresAt  DateTime
+  isRevoked  Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([token])
+  @@index([expiresAt])
+}
+
+model ChatSpace {
+  id                Int           @id @default(autoincrement())
+  userId            Int
+  spaceId           String
+  displayName       String?
+  spaceType         String
+  lastFetchedAt     DateTime?
+  isActive          Boolean       @default(true)
+  createdAt         DateTime      @default(now())
+  lastMessageAt     DateTime?
+  lastMessageText   String?
+  lastMessageSender String?
+  lastReadAt        DateTime?
+  user              User          @relation(fields: [userId], references: [id])
+  messages          ChatMessage[]
+  @@unique([userId, spaceId])
+  @@index([userId])
+  @@index([userId, lastMessageAt])
+}
+
+model ChatMessage {
+  id            Int        @id @default(autoincrement())
+  spaceId       Int
+  messageId     String
+  senderName    String?
+  senderEmail   String?
+  text          String?
+  createTime    DateTime
+  threadId      String?
+  taskCreated   Boolean    @default(false)
+  taskId        Int?
+  attachments   String?    // JSON array: [{name, contentType, downloadUrl, thumbnailUrl}]
+  reactions     String?    // JSON array: [{emoji, count, userNames}]
+  isSentByMe    Boolean    @default(false)
+  fetchedAt     DateTime   @default(now())
+  space         ChatSpace  @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  task          Task?      @relation(fields: [taskId], references: [id])
+  @@unique([spaceId, messageId])
+  @@index([spaceId])
+}

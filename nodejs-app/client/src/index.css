@@ -1,0 +1,240 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Dark mode base styles */
+:root {
+  --bg-primary: #ffffff;
+  --bg-secondary: #f9fafb;
+  --text-primary: #111827;
+  --text-secondary: #4b5563;
+  --text-muted: #6b7280;
+  --border-color: #e5e7eb;
+}
+
+.dark {
+  --bg-primary: #1f2937;
+  --bg-secondary: #111827;
+  --text-primary: #f9fafb;
+  --text-secondary: #e5e7eb;
+  --text-muted: #9ca3af;
+  --border-color: #374151;
+}
+
+body {
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  @apply bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100;
+}
+
+/* Ensure all text is visible in dark mode */
+.dark p, .dark span, .dark label, .dark div {
+  color: inherit;
+}
+
+.dark h1, .dark h2, .dark h3, .dark h4, .dark h5, .dark h6 {
+  @apply text-white;
+}
+
+.task-card {
+  @apply bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-4 hover:shadow-md transition-shadow;
+}
+
+/* Dark mode text fix for task cards */
+.task-card p, .task-card span, .task-card div {
+  @apply text-gray-700 dark:text-gray-200;
+}
+
+.task-card .text-gray-500 {
+  @apply dark:text-gray-400;
+}
+
+.task-card .text-gray-600 {
+  @apply dark:text-gray-300;
+}
+
+.task-card .text-gray-800 {
+  @apply dark:text-white;
+}
+
+.btn-primary {
+  @apply bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
+}
+
+.btn-secondary {
+  @apply bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-200 px-4 py-2 rounded-lg font-medium transition-colors;
+}
+
+.btn-danger {
+  @apply bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg font-medium transition-colors;
+}
+
+@layer components {
+  .input {
+    @apply w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500;
+  }
+}
+
+/* Select elements dark mode */
+select {
+  @apply bg-white dark:bg-gray-700 text-gray-900 dark:text-white border-gray-300 dark:border-gray-600;
+}
+
+select option {
+  @apply bg-white dark:bg-gray-700 text-gray-900 dark:text-white;
+}
+
+/* Textarea dark mode */
+textarea {
+  @apply bg-white dark:bg-gray-700 text-gray-900 dark:text-white border-gray-300 dark:border-gray-600 placeholder-gray-400 dark:placeholder-gray-500;
+}
+
+.badge {
+  @apply px-2 py-1 text-xs font-medium rounded-full;
+}
+
+.badge-high { @apply bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-300; }
+.badge-medium { @apply bg-yellow-100 text-yellow-700 dark:bg-yellow-900/50 dark:text-yellow-300; }
+.badge-low { @apply bg-green-100 text-green-700 dark:bg-green-900/50 dark:text-green-300; }
+.badge-urgent { @apply bg-purple-100 text-purple-700 dark:bg-purple-900/50 dark:text-purple-300; }
+
+/* Status badges */
+.badge-pending { @apply bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300; }
+.badge-in-progress { @apply bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-300; }
+.badge-completed { @apply bg-green-100 text-green-700 dark:bg-green-900/50 dark:text-green-300; }
+
+/* Line clamp utility */
+.line-clamp-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Scrollbar styling */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  @apply bg-gray-100 dark:bg-gray-800 rounded;
+}
+
+::-webkit-scrollbar-thumb {
+  @apply bg-gray-300 dark:bg-gray-600 rounded hover:bg-gray-400 dark:hover:bg-gray-500;
+}
+
+/* Table dark mode */
+table {
+  @apply text-gray-900 dark:text-gray-100;
+}
+
+th {
+  @apply text-gray-700 dark:text-gray-200 bg-gray-50 dark:bg-gray-800;
+}
+
+td {
+  @apply text-gray-600 dark:text-gray-300 border-gray-200 dark:border-gray-700;
+}
+
+/* Modal/Dialog dark mode */
+.modal-overlay {
+  @apply bg-black/50 dark:bg-black/70;
+}
+
+.modal-content {
+  @apply bg-white dark:bg-gray-800 text-gray-900 dark:text-white;
+}
+
+/* Chart tooltip dark mode */
+.recharts-tooltip-wrapper .recharts-default-tooltip {
+  @apply !bg-white dark:!bg-gray-800 !border-gray-200 dark:!border-gray-700;
+}
+
+.recharts-tooltip-wrapper .recharts-tooltip-label {
+  @apply !text-gray-900 dark:!text-white;
+}
+
+.recharts-tooltip-wrapper .recharts-tooltip-item {
+  @apply !text-gray-700 dark:!text-gray-300;
+}
+
+/* Recharts axis labels */
+.recharts-cartesian-axis-tick-value {
+  @apply fill-gray-600 dark:fill-gray-400;
+}
+
+.recharts-legend-item-text {
+  @apply !text-gray-700 dark:!text-gray-300;
+}
+
+/* Link colors in dark mode */
+a {
+  @apply text-blue-600 dark:text-blue-400;
+}
+
+/* Fix for Recharts pie chart labels */
+.recharts-pie-label-text {
+  @apply fill-gray-700 dark:fill-gray-200;
+}
+
+/* Responsive utilities */
+@media (max-width: 1023px) {
+  .task-card {
+    @apply p-3;
+  }
+
+  .btn-primary, .btn-secondary, .btn-danger {
+    @apply px-3 py-2 text-sm;
+  }
+
+  .input {
+    @apply text-sm;
+  }
+
+  /* Kanban mobile */
+  .kanban-columns {
+    @apply flex-col;
+  }
+
+  /* Calendar mobile */
+  .calendar-grid {
+    @apply text-xs;
+  }
+
+  /* Table responsive */
+  .responsive-table {
+    @apply block overflow-x-auto;
+  }
+
+  .responsive-table table {
+    @apply min-w-[600px];
+  }
+}
+
+/* Mobile card adjustments */
+@media (max-width: 640px) {
+  .task-card {
+    @apply p-2;
+  }
+
+  .grid-cols-2 {
+    @apply grid-cols-1;
+  }
+
+  /* Hide less important elements on mobile */
+  .hide-mobile {
+    @apply hidden;
+  }
+}
+
+/* Touch-friendly buttons */
+@media (pointer: coarse) {
+  .btn-primary, .btn-secondary, .btn-danger {
+    @apply min-h-[44px];
+  }
+
+  .input, select, textarea {
+    @apply min-h-[44px];
+  }
+}

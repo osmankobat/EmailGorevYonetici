@@ -1,0 +1,937 @@
+
+╭─── Claude Code v2.1.34 ──────────────────────────────────────────────────────╮
+│                                                    │ Tips for getting        │
+│                 Welcome back BOSS!                 │ started                 │
+│                                                    │ Run /init to create a … │
+│                       ▐▛███▜▌                      │ ─────────────────────── │
+│                      ▝▜█████▛▘                     │ Recent activity         │
+│                        ▘▘ ▝▝                       │ No recent activity      │
+│                                                    │                         │
+│ Opus 4.6 (1M context) · API Usage Billing · BOSS‘s │                         │
+│  Individual Org                                    │                         │
+│          ~\email-task-manager\nodejs-app           │                         │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+
+ Auth conflict: Using ANTHROPIC_API_KEY instead of Anthropic Console key. Either
+  unset ANTHROPIC_API_KEY, or run `claude /logout`.
+  Welcome to Opus 4.6
+
+✻ Conversation compacted (ctrl+o for history)
+
+
+❯ /compact 
+  ⎿  Compacted (ctrl+o to see full summary)
+  ⎿  Read bulk_im_fix.py (211 lines)
+  ⎿  Referenced file ..\..\Desktop\Python\Karışık\siberwizard6.py
+  ⎿  Read fix_tr_cekici.py (82 lines)
+  ⎿  Read WALKTHROUGH.md (147 lines)
+  ⎿  Read GUNCELLENDI21022026.md (80 lines)
+
+❯ GÜZEL SORUN OLARAK EX BOŞALTMAYAN ARAÇLARA SEFER AÇILDI ONLARI DÜZELTMEN  
+  LAZIM select * from skn_pozisyon_view_v3 where isturu = 1 and yil='26'    
+  and bosgidis = '1' and kayitgiren = 'OSMANKBT' MESELA BAKTIĞIMDA          
+  2026-02-21 23:18:57 [INFO] IMEksik: HATA: 26OZ0248EX (38 BN 579):         
+  ('42000', '[42000] [Microsoft][ODBC Driver 17 for SQL Server][SQL         
+  Server]EX Sefer durumu "Sefer Tamamlandı" olmadan IM Sefer durumu         
+  "Tamamlandı" olamaz (50000) (SQLExecDirectW)')  ÖRNEK 26OZ0248 RİNGİ      
+  MESELA IM DE AÇTI AMA BOŞALTMADI KONTROL BAŞLAT DB DE AKTİFTE EX OLUPTA   
+  SEFER BOŞALTMADAN AÇILAN IM VARMI                                         
+
+● Kontrol scriptini oluşturup çalıştırıyorum. OSMANKBT'nin açtığı IM'lerin EX
+  durumlarını kontrol edeceğim.
+
+● Write(check_ex_status.py)
+  ⎿  Wrote 1 lines to check_ex_status.py
+     import pymssql
+     import sys
+     import io
+     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8',
+     errors='replace')
+
+     conn = pymssql.connect(server="172.20.16.13", database="Siber2019",
+     user="siber", password="Sbr1907Sbr")
+     cursor = conn.cursor(as_dict=True)
+
+     print("=" * 90)
+     print("OSMANKBT ACILAN IM KAYITLARI - EX DURUM KONTROLU")
+
+● Script oluşturuldu, şimdi çalıştırıyorum.
+
+● Bash(cd "C:\Users\Osman KOBAT\email-task-manager\nodejs-app" && python
+      check_ex_status.py)
+  ⎿  Error: Exit code 1
+     Traceback (most recent call last):
+       File "src/pymssql/_pymssql.pyx", line 447, in 
+     pymssql._pymssql.Cursor.execute
+       File "src/pymssql/_mssql.pyx", line 1145, in 
+     pymssql._mssql.MSSQLConnection.execute_query
+       File "src/pymssql/_mssql.pyx", line 1176, in 
+     pymssql._mssql.MSSQLConnection.execute_query
+       File "src/pymssql/_mssql.pyx", line 1309, in 
+     pymssql._mssql.MSSQLConnection.format_and_run_query
+       File "src/pymssql/_mssql.pyx", line 1886, in 
+     pymssql._mssql.check_cancel_and_raise
+       File "src/pymssql/_mssql.pyx", line 1932, in 
+     pymssql._mssql.raise_MSSQLDatabaseException
+     pymssql._mssql.MSSQLDatabaseException: (207, b"Invalid column name 
+     'baslangicsehirad'.DB-Lib error message 20018, severity 16:\nGeneral SQL 
+     Server error: Check messages from the SQL Server\nDB-Lib error message 
+     20018, severity 16:\nGeneral SQL Server error: Check messages from the SQL 
+     Server\nDB-Lib error message 20018, severity 16:\nGeneral SQL Server error:
+     Check messages from the SQL Server\n")
+
+
+     … +103 lines (ctrl+o to see all)
+
+● Sonuçlar geldi. Durum ciddi - 433 adet sorunlu kayıt var. 26OZ0248 detayı için
+   sorguyu düzeltiyorum (view yerine base table kullanmam lazım).
+
+● Write(check_ex_detail.py)
+  ⎿  Wrote 1 lines to check_ex_detail.py
+     import pymssql
+     import sys
+     import io
+     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8',
+     errors='replace')
+
+     conn = pymssql.connect(server="172.20.16.13", database="Siber2019",
+     user="siber", password="Sbr1907Sbr")
+     cursor = conn.cursor(as_dict=True)
+
+     # 26OZ0248 ringi detay
+     print("=" * 90)
+
+● Bash(cd "C:\Users\Osman KOBAT\email-task-manager\nodejs-app" && python
+      check_ex_detail.py)
+  ⎿ =======================================================================
+    ===================
+    26OZ0248 RINGI DETAY
+    … +111 lines (ctrl+o to expand)
+
+
+● Sonuçlar net. Durum özeti:
+
+  Kontrol Sonuçları
+
+  Toplam OSMANKBT IM (2026, boşdönüş): 584
+  - 151 - EX boşaltılmış (durumid=14) → SORUNSUZ
+  - 433 - EX boşaltılmamış → SORUNLU
+
+  26OZ0248 Ringi Örneği
+  ┌────────────┬───────────────────┬─────────────────┐
+  │            │        EX         │       IM        │
+  ├────────────┼───────────────────┼─────────────────┤
+  │ durumid    │ 56 (boşaltılmadı) │ 14 (boşaltıldı) │
+  ├────────────┼───────────────────┼─────────────────┤
+  │ çekici     │ 38 AOJ 348        │ 38 AOJ 348      │
+  ├────────────┼───────────────────┼─────────────────┤
+  │ sürücü     │ DURAN ÇUHA        │ DURAN ÇUHA      │
+  ├────────────┼───────────────────┼─────────────────┤
+  │ başlangıç  │ KAYSERİ           │ BARSBÜTTEL      │
+  ├────────────┼───────────────────┼─────────────────┤
+  │ bitiş      │ BARSBÜTTEL        │ KAYSERİ         │
+  ├────────────┼───────────────────┼─────────────────┤
+  │ kayıtgiren │ MEHMETZ           │ OSMANKBT        │
+  └────────────┴───────────────────┴─────────────────┘
+  EX henüz yolda/tamamlanmamış ama IM açılmış ve boşaltıldı yapılmış.
+
+  Sorunlu 433 Kayıtta EX Durum Dağılımı
+  ┌────────────────┬──────┬─────┐
+  │    DurumID     │ Adet │     │
+  ├────────────────┼──────┼─────┤
+  │ 16             │ 77   │     │
+  ├────────────────┼──────┼─────┤
+  │ 17             │ 56   │     │
+  ├────────────────┼──────┼─────┤
+  │ 80             │ 51   │     │
+  ├────────────────┼──────┼─────┤
+  │ 70             │ 44   │     │
+  ├────────────────┼──────┼─────┤
+  │ 10 (YÜKLEMEDE) │ 41   │     │
+  ├────────────────┼──────┼─────┤
+  │ 69             │ 40   │     │
+  ├────────────────┼──────┼─────┤
+  │ 41             │ 26   │     │
+  ├────────────────┼──────┼─────┤
+  │ 56             │ 24   │     │
+  ├────────────────┼──────┼─────┤
+  │ 68             │ 22   │     │
+  ├────────────────┼──────┼─────┤
+  │ 79             │ 21   │     │
+  ├────────────────┼──────┼─────┤
+  │ diğer          │ 31   │     │
+  └────────────────┴──────┴─────┘
+  Kritik Bilgi
+
+  433 sorunlu IM kaydının hiçbirinde çekici hareket ve sürücü hareket kaydı yok
+  (0/0). Yani SP sadece IM pozisyonu açmış, bulk script UPDATE ve INSERT
+  adımlarına geçmiş ama hareket kayıtları oluşmamış ya da bu kayıtlar GUI'den SP
+   ile açılıp sadece pozisyon oluşturulmuş.
+
+  Bu 433 IM kaydının silinmesi gerekiyor. EX tamamlanmadan IM açılmamalıydı.
+  Silme scripti hazırlayayım mı?
+
+✻ Cooked for 4m 49s
+
+❯ sil 433 sorunlu IM kaydini scripti hazirla calistir 
+
+● Write(delete_sorunlu_im.py)
+  ⎿  Wrote 1 lines to delete_sorunlu_im.py
+     import pymssql
+     import sys
+     import io
+     from datetime import datetime
+     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8',
+     errors='replace')
+
+     log_file = open("delete_sorunlu_im_log.txt", "a", encoding="utf-8")
+
+     def log(msg):
+         ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+❯ sil 433 sorunlu IM kaydini scripti hazirla calistir  
+
+● Script hazır, çalıştırıyorum.
+
+● Bash(cd "C:\Users\Osman KOBAT\email-task-manager\nodejs-app" && python
+      delete_sorunlu_im.py)
+  ⎿  Error: Exit code 1
+     Traceback (most recent call last):
+       File "src/pymssql/_pymssql.pyx", line 447, in 
+     pymssql._pymssql.Cursor.execute
+       File "src/pymssql/_mssql.pyx", line 1145, in 
+     pymssql._mssql.MSSQLConnection.execute_query
+       File "src/pymssql/_mssql.pyx", line 1176, in 
+     pymssql._mssql.MSSQLConnection.execute_query
+       File "src/pymssql/_mssql.pyx", line 1309, in 
+     pymssql._mssql.MSSQLConnection.format_and_run_query
+       File "src/pymssql/_mssql.pyx", line 1886, in 
+     pymssql._mssql.check_cancel_and_raise
+       File "src/pymssql/_mssql.pyx", line 1932, in 
+     pymssql._mssql.raise_MSSQLDatabaseException
+     pymssql._mssql.MSSQLDatabaseException: (207, b"Invalid column name 
+     'pozisyonid'.DB-Lib error message 20018, severity 16:\nGeneral SQL Server 
+     error: Check messages from the SQL Server\nDB-Lib error message 20018, 
+     severity 16:\nGeneral SQL Server error: Check messages from the SQL 
+     Server\nDB-Lib error message 20018, severity 16:\nGeneral SQL Server error:
+     Check messages from the SQL Server\nDB-Lib error message 20018, severity 
+     16:\nGeneral SQL Server error: Check messages from the SQL Server\nDB-Lib 
+     error message 20018, severity 16:\nGeneral SQL Server error: Check messages
+     from the SQL Server\nDB-Lib error message 20018, severity 16:\nGeneral SQL 
+     Server error: Check messages from the SQL Server\nDB-Lib error message 
+     20018, severity 16:\nGeneral SQL Server error: Check messages from the SQL 
+     Server\nDB-Lib error message 20018, severity 16:\nGeneral SQL Server error:
+     Check messages from the SQL Server\nDB-Lib error message 20018, severity 
+     16:\nGeneral SQL Server error: Check messages from the SQL Server\nDB-Lib 
+     error message 20018, severity 16:\nGeneral SQL Server error: Check messages
+     from the SQL Server\nDB-Lib error message 20018, severity 16:\nGeneral SQL 
+     Server error: Check messages from the SQL Server\nDB-Lib error message 
+     20018, severity 16:\nGeneral SQL Server error: Check messages from the SQL 
+     Server\nDB-Lib error message 20018, severity 16:\nGeneral SQL Server error:
+     Check messages from the SQL Server\nDB-Lib error message 20018, severity 
+     16:\nGeneral SQL Server error: Check messages from the SQL Server\nDB-Lib 
+     error message 20018, severity 16:\nGeneral SQL Server error: Check messages
+     from the SQL Server\nDB-Lib error message 20018, severity 16:\nGeneral SQL 
+     Server error: Check messages from the SQL Server\nDB-Lib error message 
+     20018, severity 16:\nGeneral SQL Server error: Check messages from the SQL 
+     Server\nDB-Lib error message 20018, severity 16:\nGeneral SQL Server error:
+     Check messages from the SQL Server\nDB-Lib error message 20018, severity 
+     16:\nGeneral SQL Server error: Check messages from the SQL Server\nDB-Lib 
+     error message 20018, severity 16:\nGeneral SQL Server error: Check messages
+     from the SQL Server\nDB-Lib error message 20018, severity 16:\nGeneral SQL 
+     Server error: Check messages from the SQL Server\nDB-Lib error message 
+     20018, severity 16:\nGeneral SQL Server error: Check messages from the SQL 
+     Server\nDB-Lib error message 20018, severity 16:\nGeneral SQL Server error:
+     Check messages from the SQL Server\nDB-Lib error message 20018, severity 
+     16:\nGeneral SQL Server error: Check messages from the SQL Server\nDB-Lib 
+     error message 20018, severity 16:\nGeneral SQL Server error: Check messages
+     from the SQL Server\nDB-Lib error message 20018, severity 16:\nGeneral SQL 
+     Server error: Check messages from the SQL Server\nDB-Lib error message 
+     20018, severity 16:\nGeneral SQL Server error: Check messages from the SQL 
+     Server\nDB-Lib error message 20018, severity 16:\nGeneral SQL Server error:
+     Check messages from the SQL Server\nDB-Lib error message 20018, severity 
+     16:\nGeneral SQL Server error: Check messages from the SQL Server\nDB-Lib 
+     error message 20018, severity 16:\nGeneral SQL Server error: Check messages
+     from the SQL Server\nDB-Lib error message 20018, severity 16:\nGeneral SQL 
+     Server error: Check messages from the SQL Server\nDB-Lib error message 
+     20018, severity 16:\nGeneral SQL Server error: Check messages from the SQL 
+     Server\nDB-Lib error message 20018, severity 16:\nGeneral SQL Server error:
+     Check messages from the SQL Server\nDB-Lib error message 20018, severity 
+     16:\nGeneral SQL Server error: Check messages from the SQL Server\nDB-Lib 
+     error message 20018, severity 16:\nGeneral SQL Server error: Check messages
+     from the SQL Server\nDB-Lib error message 20018, severity 16:\nGeneral SQL 
+     Server error: Check messages from the SQL Server\nDB-Lib error message 
+     20018, severity 16:\nGeneral SQL Server error: Check messages from the SQL 
+     Server\nDB-Lib error message 20018, severity 16:\nGeneral SQL Server error:
+     Check messages from the SQL Server\nDB-Lib error message 20018, severity 
+     16:\nGeneral SQL Server error: Check messages from the SQL Server\nDB-Lib 
+     error message 20018, severity 16:\nGeneral SQL Server error: Check messages
+     from the SQL Server\nDB-Lib error message 20018, severity 16:\nGeneral SQL 
+     Server error: Check messages from the SQL Server\nDB-Lib error message 
+     20018, severity 16:\nGeneral SQL Server er
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+     … +27 lines (ctrl+o to see all)
+
+● Script skn_rbsefer tablosunda pozisyonid kolonu yok diye hata verdi. İlk iki
+  silme (hareket kayıtları) başarılı ama commit yapılmadan çöktü. Düzeltip
+  tekrar çalıştırıyorum.
+
+● Write(delete_sorunlu_im.py)
+  ⎿  Added 121 lines, removed 127 lines
+        1 -import pymssql                                               
+        2 -import sys                                                   
+        3 -import io                                                    
+        4 -from datetime import datetime                                
+        5 -sys.stdout = io.TextIOWrapper(sys.stdout.buffer,              
+          -encoding='utf-8', errors='replace')                          
+        6 -                                                             
+        7 -log_file = open("delete_sorunlu_im_log.txt", "a",             
+          -encoding="utf-8")                                            
+        8 -                                                             
+        9 -def log(msg):                                                
+       10 -    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")        
+       11 -    line = f"[{ts}] {msg}"                                   
+       12 -    print(line)                                              
+       13 -    log_file.write(line + "\n")                              
+       14 -    log_file.flush()                                         
+       15 -                                                             
+       16 -conn = pymssql.connect(server="172.20.16.13",                 
+          -database="Siber2019", user="siber", password="Sbr1907Sbr")   
+       17 -cursor = conn.cursor(as_dict=True)                           
+       18 -                                                             
+       19 -log("=" * 90)                                                
+       20 -log("SORUNLU IM SILME - EX BOSALTILMADAN ACILAN IM KAYITLARI")
+          -                                                             
+       21 -log("DB: 172.20.16.13 / Siber2019")                          
+       22 -log("Kriter: isturu=1, bosgidis=1, kayitgiren=OSMANKBT,       
+          -seferno LIKE 26%, EX.durumid != 14")                         
+       23 -log("=" * 90)                                                
+       24 -                                                             
+       25 -# 1. Sorunlu IM pozisyonid listesini al                      
+       26 -cursor.execute("""                                           
+       27 -    SELECT                                                   
+       28 -        im.pozisyonid as im_pozisyonid,                      
+       29 -        im.seferno as im_seferno,                            
+       30 -        im.seferid,                                          
+       31 -        im.romorkplakano,                                    
+       32 -        ex.durumid as ex_durumid                             
+       33 -    FROM skn_pozisyon im                                     
+       34 -    INNER JOIN skn_pozisyon ex ON ex.seferid = im.seferid AND 
+          - ex.isturu = 0                                               
+       35 -    WHERE im.isturu = 1                                      
+       36 -      AND im.bosgidis = 1                                    
+       37 -      AND im.kayitgiren = 'OSMANKBT'                         
+       38 -      AND im.seferno LIKE '26%%'                             
+       39 -      AND ex.durumid != 14                                   
+       40 -    ORDER BY im.seferno                                      
+       41 -""")                                                         
+       42 -sorunlu = cursor.fetchall()                                  
+       43 -log(f"Silinecek sorunlu IM kaydi: {len(sorunlu)}")           
+       44 -                                                             
+       45 -if len(sorunlu) == 0:                                        
+       46 -    log("Silinecek kayit yok. Cikis.")                       
+       47 -    conn.close()                                             
+       48 -    log_file.close()                                         
+       49 -    sys.exit(0)                                              
+       50 -                                                             
+       51 -# 2. Pozisyonid listesi                                      
+       52 -im_ids = [str(r['im_pozisyonid']) for r in sorunlu]          
+       53 -                                                             
+       54 -# Logla ilk 10 ve son 5                                      
+       55 -log(f"\nIlk 10 kayit:")                                      
+       56 -for r in sorunlu[:10]:                                       
+       57 -    log(f"  {r['im_seferno']:<18}                             
+          -plaka={r['romorkplakano']:<14} ex_durumid={r['ex_durumid']}   
+          -im_pozisyonid={r['im_pozisyonid']}")                         
+       58 -log(f"  ... ve {len(sorunlu)-10} kayit daha")                
+       59 -                                                             
+       60 -# 3. Silme islemi - once hareket kayitlari, sonra pozisyon   
+       61 -log(f"\n--- SILME BASLIYOR ---")                             
+       62 -                                                             
+       63 -# 3a. Cekici hareket sil                                     
+       64 -placeholders = ",".join([f"'{pid}'" for pid in im_ids])      
+       65 -cursor.execute(f"DELETE FROM skn_pozisyoncekicihareket WHERE  
+          -pozisyonid IN ({placeholders})")                             
+       66 -cekici_deleted = cursor.rowcount                             
+       67 -log(f"  skn_pozisyoncekicihareket silinen: {cekici_deleted}")
+       68 -                                                             
+       69 -# 3b. Surucu hareket sil                                     
+       70 -cursor.execute(f"DELETE FROM skn_pozisyonsurucuhareket WHERE  
+          -pozisyonid IN ({placeholders})")                             
+       71 -surucu_deleted = cursor.rowcount                             
+       72 -log(f"  skn_pozisyonsurucuhareket silinen: {surucu_deleted}")
+       73 -                                                             
+       74 -# 3c. rbsefer kaydi varsa sil                                
+       75 -cursor.execute(f"""                                          
+       76 -    DELETE FROM skn_rbsefer WHERE pozisyonid IN               
+          -({placeholders})                                             
+       77 -""")                                                         
+       78 -rb_deleted = cursor.rowcount                                 
+       79 -log(f"  skn_rbsefer silinen: {rb_deleted}")                  
+       80 -                                                             
+       81 -# 3d. IM pozisyon sil                                        
+       82 -cursor.execute(f"DELETE FROM skn_pozisyon WHERE pozisyonid IN 
+          - ({placeholders}) AND isturu = 1")                           
+       83 -im_deleted = cursor.rowcount                                 
+       84 -log(f"  skn_pozisyon (IM) silinen: {im_deleted}")            
+       85 -                                                             
+       86 -conn.commit()                                                
+       87 -log(f"\nCOMMIT YAPILDI")                                     
+       88 -                                                             
+       89 -# 4. Dogrulama                                               
+       90 -log(f"\n--- DOGRULAMA ---")                                  
+       91 -cursor.execute("""                                           
+       92 -    SELECT COUNT(*) as kalan                                 
+       93 -    FROM skn_pozisyon im                                     
+       94 -    INNER JOIN skn_pozisyon ex ON ex.seferid = im.seferid AND 
+          - ex.isturu = 0                                               
+       95 -    WHERE im.isturu = 1                                      
+       96 -      AND im.bosgidis = 1                                    
+       97 -      AND im.kayitgiren = 'OSMANKBT'                         
+       98 -      AND im.seferno LIKE '26%%'                             
+       99 -      AND ex.durumid != 14                                   
+      100 -""")                                                         
+      101 -kalan = cursor.fetchone()['kalan']                           
+      102 -log(f"  Kalan sorunlu IM: {kalan}")                          
+      103 -                                                             
+      104 -cursor.execute("""                                           
+      105 -    SELECT COUNT(*) as toplam                                
+      106 -    FROM skn_pozisyon                                        
+      107 -    WHERE isturu = 1                                         
+      108 -      AND bosgidis = 1                                       
+      109 -      AND kayitgiren = 'OSMANKBT'                            
+      110 -      AND seferno LIKE '26%%'                                
+      111 -""")                                                         
+      112 -toplam = cursor.fetchone()['toplam']                         
+      113 -log(f"  Kalan toplam OSMANKBT IM (2026): {toplam}")          
+      114 -                                                             
+      115 -log(f"\n{'='*90}")                                           
+      116 -log(f"OZET")                                                 
+      117 -log(f"  Silinen IM pozisyon: {im_deleted}")                  
+      118 -log(f"  Silinen cekici hareket: {cekici_deleted}")           
+      119 -log(f"  Silinen surucu hareket: {surucu_deleted}")           
+      120 -log(f"  Silinen rbsefer: {rb_deleted}")                      
+      121 -log(f"  Kalan sorunlu: {kalan}")                             
+      122 -log(f"  Kalan toplam OSMANKBT IM: {toplam}")                 
+      123 -log(f"{'='*90}")                                             
+      124 -                                                             
+      125 -conn.close()                                                 
+      126 -log_file.close()                                             
+      127 -print("\nBitti.")                                            
+        1 +import pymssql                                                
+        2 +import sys                                                    
+        3 +import io                                                     
+        4 +from datetime import datetime                                 
+        5 +sys.stdout = io.TextIOWrapper(sys.stdout.buffer,              
+          +encoding='utf-8', errors='replace')                           
+        6 +                                                              
+        7 +log_file = open("delete_sorunlu_im_log.txt", "a",             
+          +encoding="utf-8")                                             
+        8 +                                                              
+        9 +def log(msg):                                                 
+       10 +    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")         
+       11 +    line = f"[{ts}] {msg}"                                    
+       12 +    print(line)                                               
+       13 +    log_file.write(line + "\n")                               
+       14 +    log_file.flush()                                          
+       15 +                                                              
+       16 +conn = pymssql.connect(server="172.20.16.13",                 
+          +database="Siber2019", user="siber", password="Sbr1907Sbr")    
+       17 +cursor = conn.cursor(as_dict=True)                            
+       18 +                                                              
+       19 +log("=" * 90)                                                 
+       20 +log("SORUNLU IM SILME v2                                      
+          +- EX BOSALTILMADAN ACILAN IM KAYITLARI")                      
+       21 +log("DB: 172.20.16.13 / Siber2019")                           
+       22 +log("=" * 90)                                                 
+       23 +                                                              
+       24 +# 1. Sorunlu IM listesi                                       
+       25 +cursor.execute("""                                            
+       26 +    SELECT                                                    
+       27 +        im.pozisyonid as im_pozisyonid,                       
+       28 +        im.seferno as im_seferno,                             
+       29 +        im.romorkplakano,                                     
+       30 +        ex.durumid as ex_durumid                              
+       31 +    FROM skn_pozisyon im                                      
+       32 +    INNER JOIN skn_pozisyon ex ON ex.seferid = im.seferid AND 
+          + ex.isturu = 0                                                
+       33 +    WHERE im.isturu = 1                                       
+       34 +      AND im.bosgidis = 1                                     
+       35 +      AND im.kayitgiren = 'OSMANKBT'                          
+       36 +      AND im.seferno LIKE '26%%'                              
+       37 +      AND ex.durumid != 14                                    
+       38 +    ORDER BY im.seferno                                       
+       39 +""")                                                          
+       40 +sorunlu = cursor.fetchall()                                   
+       41 +log(f"Silinecek sorunlu IM kaydi: {len(sorunlu)}")            
+       42 +                                                              
+       43 +if len(sorunlu) == 0:                                         
+       44 +    log("Silinecek kayit yok. Cikis.")                        
+       45 +    conn.close()                                              
+       46 +    log_file.close()                                          
+       47 +    sys.exit(0)                                               
+       48 +                                                              
+       49 +# 2. Tek tek sil (guvenli yontem - foreign key sorunlarina    
+          +karsi)                                                        
+       50 +success = 0                                                   
+       51 +fail = 0                                                      
+       52 +errors = []                                                   
+       53 +                                                              
+       54 +for idx, r in enumerate(sorunlu):                             
+       55 +    pid = str(r['im_pozisyonid'])                             
+       56 +    seferno = r['im_seferno']                                 
+       57 +    try:                                                      
+       58 +        # Hareket kayitlarini sil                             
+       59 +        cursor.execute("DELETE FROM skn_pozisyoncekicihareket 
+          + WHERE pozisyonid = %s", (pid,))                              
+       60 +        cursor.execute("DELETE FROM skn_pozisyonsurucuhareket 
+          + WHERE pozisyonid = %s", (pid,))                              
+       61 +                                                              
+       62 +        # IM pozisyonu sil                                    
+       63 +        cursor.execute("DELETE FROM skn_pozisyon WHERE        
+          +pozisyonid = %s AND isturu = 1", (pid,))                      
+       64 +                                                              
+       65 +        conn.commit()                                         
+       66 +        success += 1                                          
+       67 +                                                              
+       68 +        if (idx + 1) % 50 == 0:                               
+       69 +            log(f"  Ilerleme: {idx+1}/{len(sorunlu)}          
+          +(basarili={success}, hata={fail})")                           
+       70 +                                                              
+       71 +    except Exception as e:                                    
+       72 +        fail += 1                                             
+       73 +        err_msg = f"{seferno} ({r['romorkplakano']}): {e}"    
+       74 +        errors.append(err_msg)                                
+       75 +        log(f"  HATA: {err_msg}")                             
+       76 +        try:                                                  
+       77 +            conn.rollback()                                   
+       78 +        except:                                               
+       79 +            pass                                              
+       80 +                                                              
+       81 +log(f"\n--- SILME TAMAMLANDI ---")                            
+       82 +log(f"  Basarili: {success}")                                 
+       83 +log(f"  Hatali: {fail}")                                      
+       84 +                                                              
+       85 +# 3. Dogrulama                                                
+       86 +cursor.execute("""                                            
+       87 +    SELECT COUNT(*) as kalan                                  
+       88 +    FROM skn_pozisyon im                                      
+       89 +    INNER JOIN skn_pozisyon ex ON ex.seferid = im.seferid AND 
+          + ex.isturu = 0                                                
+       90 +    WHERE im.isturu = 1                                       
+       91 +      AND im.bosgidis = 1                                     
+       92 +      AND im.kayitgiren = 'OSMANKBT'                          
+       93 +      AND im.seferno LIKE '26%%'                              
+       94 +      AND ex.durumid != 14                                    
+       95 +""")                                                          
+       96 +kalan = cursor.fetchone()['kalan']                            
+       97 +log(f"  Kalan sorunlu IM: {kalan}")                           
+       98 +                                                              
+       99 +cursor.execute("""                                            
+      100 +    SELECT COUNT(*) as toplam                                 
+      101 +    FROM skn_pozisyon                                         
+      102 +    WHERE isturu = 1                                          
+      103 +      AND bosgidis = 1                                        
+      104 +      AND kayitgiren = 'OSMANKBT'                             
+      105 +      AND seferno LIKE '26%%'                                 
+      106 +""")                                                          
+      107 +toplam = cursor.fetchone()['toplam']                          
+      108 +log(f"  Kalan toplam OSMANKBT IM (2026): {toplam}")           
+      109 +                                                              
+      110 +if errors:                                                    
+      111 +    log(f"\nHATALI KAYITLAR ({len(errors)}):")                
+      112 +    for e in errors[:30]:                                     
+      113 +        log(f"  {e}")                                         
+      114 +                                                              
+      115 +log(f"\n{'='*90}")                                            
+      116 +log(f"OZET: {success} silindi, {fail} hata, {kalan} sorunlu   
+          +kaldi")                                                       
+      117 +log(f"{'='*90}")                                              
+      118 +                                                              
+      119 +conn.close()                                                  
+      120 +log_file.close()                                              
+      121 +print("\nBitti.")                                             
+
+● Script düzeltildi, şimdi çalıştırıyorum.
+
+● Bash(cd "C:\Users\Osman KOBAT\email-task-manager\nodejs-app" && python
+      delete_sorunlu_im.py)
+  ⎿ [2026-02-22 01:02:14] =================================================
+    =========================================
+    [2026-02-22 01:02:14] SORUNLU IM SILME v2 - EX BOSALTILMADAN ACILAN IM
+    … +27 lines (ctrl+o to expand)
+
+  ⎿  (timeout 5m)
+
+● Tamamlandı. Sonuç:
+
+  Silme Özeti
+  ┌────────────────────────────┬───────────┐
+  │                            │   Değer   │
+  ├────────────────────────────┼───────────┤
+  │ Silinen sorunlu IM         │ 433 / 433 │
+  ├────────────────────────────┼───────────┤
+  │ Hata                       │ 0         │
+  ├────────────────────────────┼───────────┤
+  │ Kalan sorunlu IM           │ 0         │
+  ├────────────────────────────┼───────────┤
+  │ Kalan sağlıklı OSMANKBT IM │ 151       │
+  └────────────────────────────┴───────────┘
+  433 sorunlu IM kaydının tamamı başarıyla silindi, hiç hata yok. Geriye sadece
+  EX'i boşaltılmış (durumid=14) olan 151 sağlıklı IM kaydı kaldı.
+
+✻ Brewed for 6m 11s
+
+❯ yaptığın işlemi python scriptine dök ve C:\Users\Osman                    
+  KOBAT\Desktop\Python\Karışık\siberwizard6.py ye ekle                      
+
+● Önce siberwizard6.py'nin yapısını ve IMEksikSeferDialog'u inceleyeyim.
+
+● Searched for 1 pattern, read 1 file (ctrl+o to expand)
+
+● IMEksikSeferDialog sınıfını okuyorum.
+
+● Read 1 file (ctrl+o to expand)
+
+● Tüm kodu inceledim. Şimdi IMEksikSeferDialog'a "Sorunlu IM Kontrol & Sil"
+  butonu ve ilgili fonksiyonları ekliyorum.
+
+● Update(~\Desktop\Python\Karışık\siberwizard6.py)
+  ⎿  Added 5 lines
+      6097          self.btn_duzelt.setEnabled(False)                    
+      6098          btn_layout.addWidget(self.btn_duzelt)                
+      6099                                                               
+      6100 +        self.btn_sorunlu = QPushButton("Sorunlu IM Kontrol   
+           +&& Sil")                                                     
+      6101 +        self.btn_sorunlu.setStyleSheet("background-color:    
+           +#e74c3c; color: white; font-weight: bold; padding: 10px      
+           +20px;")                                                      
+      6102 +                                                             
+           +self.btn_sorunlu.clicked.connect(self.on_check_sorunlu_im)   
+      6103 +        btn_layout.addWidget(self.btn_sorunlu)               
+      6104 +                                                             
+      6105          layout.addLayout(btn_layout)                         
+      6106                                                               
+      6107          # Progress Bar                                       
+
+● Buton eklendi. Şimdi on_check_sorunlu_im metodunu ekliyorum.
+
+● Update(~\Desktop\Python\Karışık\siberwizard6.py)
+  ⎿  Added 136 lines
+      6512          conn.commit()                                        
+      6513          cursor.close()                                       
+      6514                                                               
+      6515 +    def on_check_sorunlu_im(self):                           
+      6516 +        """EX boşaltılmadan açılmış sorunlu IM kayıtlarını   
+           +tespit eder ve siler.                                        
+      6517                                                               
+      6518 +        Kriter: isturu=1, bosgidis=1, kayitgiren=OSMANKBT,   
+           +EX.durumid != 14                                             
+      6519 +        Silme sırası: çekici hareket → sürücü hareket → IM   
+           +pozisyon                                                     
+      6520 +        """                                                  
+      6521 +        self._log("Sorunlu IM kontrol başlatılıyor...")      
+      6522 +        self.btn_sorunlu.setEnabled(False)                   
+      6523 +                                                             
+      6524 +        try:                                                 
+      6525 +            if not db_manager.is_connected():                
+      6526 +                db_manager.connect(current_db_config)        
+      6527 +            conn = db_manager.get_connection()               
+      6528 +            if not conn:                                     
+      6529 +                self._log("Veritabanı bağlantısı             
+           +kurulamadı!")                                                
+      6530 +                return                                       
+      6531 +            cursor = conn.cursor()                           
+      6532 +                                                             
+      6533 +            # Yıl filtresi                                   
+      6534 +            yil = self.cmb_yil.currentText()                 
+      6535 +            yil_filter = ""                                  
+      6536 +            params_search = []                               
+      6537 +            if yil != "Tümü":                                
+      6538 +                yil_filter = "AND im.seferno LIKE ?"         
+      6539 +                params_search.append(f"{yil[2:]}%")          
+      6540 +                                                             
+      6541 +            # Araç sahip filtresi                            
+      6542 +            aracsahip_val = self.cmb_aracsahip.currentData() 
+      6543 +            sahip_filter = ""                                
+      6544 +            if aracsahip_val is not None:                    
+      6545 +                sahip_filter = "AND s.aracsahip = ?"         
+      6546 +                params_search.append(aracsahip_val)          
+      6547 +                                                             
+      6548 +            # 1. Sorunlu IM'leri bul                         
+      6549 +            sql = f"""                                       
+      6550 +                SELECT                                       
+      6551 +                    im.pozisyonid AS im_pozisyonid,          
+      6552 +                    im.seferno AS im_seferno,                
+      6553 +                    im.romorkplakano,                        
+      6554 +                    ex.durumid AS ex_durumid                 
+      6555 +                FROM skn_pozisyon im                         
+      6556 +                INNER JOIN skn_sefer s ON s.seferid =        
+           +im.seferid                                                   
+      6557 +                INNER JOIN skn_pozisyon ex ON ex.seferid =   
+           +im.seferid AND ex.isturu = 0                                 
+      6558 +                WHERE im.isturu = 1                          
+      6559 +                  AND im.bosgidis = 1                        
+      6560 +                  AND im.kayitgiren = 'OSMANKBT'             
+      6561 +                  AND ex.durumid != 14                       
+      6562 +                  {yil_filter}                               
+      6563 +                  {sahip_filter}                             
+      6564 +                ORDER BY im.seferno                          
+      6565 +            """                                              
+      6566 +            cursor.execute(sql, params_search)               
+      6567 +            sorunlu = cursor.fetchall()                      
+      6568 +            toplam = len(sorunlu)                            
+      6569 +                                                             
+      6570 +            if toplam == 0:                                  
+      6571 +                self._log("Sorunlu IM kaydı bulunamadı. Tüm  
+           +IM'lerin EX'i boşaltılmış.")                                 
+      6572 +                QMessageBox.information(self, "Sonuç",       
+           +"Sorunlu IM kaydı bulunamadı.\nTüm IM kayıtlarının EX seferi 
+           + boşaltılmış (durumid=14).")                                 
+      6573 +                return                                       
+      6574 +                                                             
+      6575 +            self._log(f"{toplam} adet sorunlu IM bulundu (EX 
+           + boşaltılmadan IM açılmış).")                                
+      6576 +                                                             
+      6577 +            # EX durum dağılımı logla                        
+      6578 +            durum_sayac = {}                                 
+      6579 +            for row in sorunlu:                              
+      6580 +                d = row[3]  # ex_durumid                     
+      6581 +                durum_sayac[d] = durum_sayac.get(d, 0) + 1   
+      6582 +            for did, adet in sorted(durum_sayac.items(),     
+           +key=lambda x: -x[1]):                                        
+      6583 +                self._log(f"  EX durumid={did}: {adet}       
+           +adet")                                                       
+      6584 +                                                             
+      6585 +            # Onay al                                        
+      6586 +            reply = QMessageBox.question(                    
+      6587 +                self, "Sorunlu IM Silme Onayı",              
+      6588 +                f"{toplam} adet sorunlu IM kaydı             
+           +bulundu.\n\n"                                                
+      6589 +                "Bu kayıtlarda EX seferi henüz boşaltılmamış 
+           + (durumid != 14)\n"                                          
+      6590 +                "ama IM açılmış. Silinecek kayıtlar:\n\n"    
+      6591 +                "- skn_pozisyoncekicihareket (IM'e ait)\n"   
+      6592 +                "- skn_pozisyonsurucuhareket (IM'e ait)\n"   
+      6593 +                "- skn_pozisyon (IM pozisyonu)\n\n"          
+      6594 +                f"Toplam {toplam} IM silinecek. Devam        
+           +edilsin mi?",                                                
+      6595 +                QMessageBox.Yes | QMessageBox.No,            
+           +QMessageBox.No                                               
+      6596 +            )                                                
+      6597 +            if reply != QMessageBox.Yes:                     
+      6598 +                self._log("Kullanıcı iptal etti.")           
+      6599 +                return                                       
+      6600 +                                                             
+      6601 +            # 2. Tek tek sil                                 
+      6602 +            self.progress.setVisible(True)                   
+      6603 +            self.progress.setMaximum(toplam)                 
+      6604 +            self.progress.setValue(0)                        
+      6605 +                                                             
+      6606 +            success = 0                                      
+      6607 +            fail = 0                                         
+      6608 +                                                             
+      6609 +            for idx, row in enumerate(sorunlu):              
+      6610 +                pid = str(row[0])  # im_pozisyonid           
+      6611 +                seferno = str(row[1])                        
+      6612 +                self.progress.setValue(idx + 1)              
+      6613 +                                                             
+      6614 +                try:                                         
+      6615 +                    cursor.execute("DELETE FROM              
+           +skn_pozisyoncekicihareket WHERE pozisyonid = ?", (pid,))     
+      6616 +                    cursor.execute("DELETE FROM              
+           +skn_pozisyonsurucuhareket WHERE pozisyonid = ?", (pid,))     
+      6617 +                    cursor.execute("DELETE FROM skn_pozisyon 
+           + WHERE pozisyonid = ? AND isturu = 1", (pid,))               
+      6618 +                    conn.commit()                            
+      6619 +                    success += 1                             
+      6620 +                except Exception as e:                       
+      6621 +                    fail += 1                                
+      6622 +                    self._log(f"HATA: {seferno}: {e}")       
+      6623 +                    try:                                     
+      6624 +                        conn.rollback()                      
+      6625 +                    except Exception:                        
+      6626 +                        pass                                 
+      6627 +                                                             
+      6628 +                if (idx + 1) % 50 == 0:                      
+      6629 +                    self._log(f"  İlerleme: {idx+1}/{toplam} 
+           + (başarılı={success}, hata={fail})")                         
+      6630 +                    QApplication.processEvents()             
+      6631 +                                                             
+      6632 +            cursor.close()                                   
+      6633 +            self.progress.setVisible(False)                  
+      6634 +                                                             
+      6635 +            self._log(f"Silme tamamlandı: {success}          
+           +başarılı, {fail} hatalı (toplam {toplam})")                  
+      6636 +            QMessageBox.information(                         
+      6637 +                self, "Sorunlu IM Silme Sonucu",             
+      6638 +                f"İşlem tamamlandı:\n\n"                     
+      6639 +                f"Toplam sorunlu: {toplam}\n"                
+      6640 +                f"Silinen: {success}\n"                      
+      6641 +                f"Hatalı: {fail}"                            
+      6642 +            )                                                
+      6643 +                                                             
+      6644 +        except Exception as e:                               
+      6645 +            self._log(f"HATA: {e}")                          
+      6646 +            QMessageBox.critical(self, "Hata", f"Sorunlu IM  
+           +kontrol hatası:\n{e}")                                       
+      6647 +        finally:                                             
+      6648 +            self.btn_sorunlu.setEnabled(True)                
+      6649 +            self.progress.setVisible(False)                  
+      6650 +                                                             
+      6651 +                                                             
+      6652  ############################################################ 
+            ###################                                          
+      6653  # (YENİ) Raporlama Dashboard                                 
+      6654  ############################################################ 
+            ###################                                          
+
+● siberwizard6.py güncellendi. Eklenen değişiklikler:
+
+  1. Yeni Buton (satır ~6098)
+
+  "Sorunlu IM Kontrol & Sil" - kırmızı renkli buton, "Seçilenleri Düzelt"
+  butonunun yanına eklendi.
+
+  2. Yeni Metod: on_check_sorunlu_im() (satır ~6511)
+
+  Yaptığı işlem adım adım:
+
+  1. Filtre uygular - Yıl ve Araç Sahip combobox'larından filtre alır
+  2. Sorunlu IM'leri bulur - kayitgiren=OSMANKBT, bosgidis=1, isturu=1 olan 
+  IM'lerden EX'i boşaltılmamış (durumid != 14) olanları tespit eder
+  3. EX durum dağılımını loglar - Hangi durumda kaç kayıt var gösterir
+  4. Onay kutusu gösterir - Kaç kayıt silineceğini kullanıcıya sorar
+  5. Tek tek siler (güvenli yöntem):
+    - skn_pozisyoncekicihareket (çekici hareket)
+    - skn_pozisyonsurucuhareket (sürücü hareket)
+    - skn_pozisyon (IM pozisyonu)
+  6. İlerleme çubuğu gösterir, her 50 kayıtta log yazar
+  7. Sonuç mesajı gösterir (başarılı/hatalı sayılar)
+
+  Herhangi bir kayıtta hata olursa rollback yapıp diğerlerine devam eder,
+  sağlıklı kayıtlara dokunmaz.
+
+✻ Brewed for 2m 1s
+
+❯ 2026 daki benim attıklarımı sağlıklı kayıtlarıda 
+
+● Anladım - 2026'daki OSMANKBT tarafından açılan sağlıklı 151 IM kaydını da
+  kontrol edecek bir script lazım. Bakalım bunlarda bir sorun var mı.
+
+● Write(check_sagliki_im.py)
+  ⎿  Wrote 1 lines to check_sagliki_im.py
+     import pymssql
+     import sys
+     import io
+     from datetime import datetime
+     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8',
+     errors='replace')
+
+     conn = pymssql.connect(server="172.20.16.13", database="Siber2019",
+     user="siber", password="Sbr1907Sbr")
+     cursor = conn.cursor(as_dict=True)
+
+     print("=" * 100)
+
+● Scripti çalıştırıyorum.
+
+● Bash(cd "C:\Users\Osman KOBAT\email-task-manager\nodejs-app" && python
+      check_sagliki_im.py)
+  ⎿ =======================================================================
+    =============================
+    OSMANKBT SAGLIKI IM KAYITLARI DETAYLI KONTROL (2026)
+    … +25 lines (ctrl+o to expand)
+
+
+● Sağlıklı 151 IM Kontrol Sonucu
+  ┌───────────────────────┬───────┐
+  │                       │ Değer │
+  ├───────────────────────┼───────┤
+  │ Toplam kontrol edilen │ 151   │
+  ├───────────────────────┼───────┤
+  │ Sorunsuz              │ 150   │
+  ├───────────────────────┼───────┤
+  │ Sorunlu               │ 1     │
+  └───────────────────────┴───────┘
+  9 kontrol noktası uygulandı: departman, bitiş şehri (KAYSERİ), başlangıç şehri
+   (TR bitiş), çekici/sürücü (TR'den), tarihler (TR.dönüş), çekici hareket,
+  sürücü hareket, durumid (14), kayıtgiren (OSMANKBT).
+
+  150 kayıt tüm kontrollerden geçti.
+
+  Tek sorunlu kayıt:
+  ┌───────┬─────────────────────────────────────┐
+  │ Alan  │                Değer                │
+  ├───────┼─────────────────────────────────────┤
+  │ Sefer │ 26OZ0417IM                          │
+  ├───────┼─────────────────────────────────────┤
+  │ Plaka │ 38 AOH 206                          │
+  ├───────┼─────────────────────────────────────┤
+  │ Sorun │ başlangıç=NEUENHAGEN, TR.bitiş=BAKÜ │
+  └───────┴─────────────────────────────────────┘
+  Bu kayıtta IM başlangıç şehri TR'nin bitiş şehrinden farklı. Muhtemelen TR
+  birden fazla ya da SP'nin otomatik atadığı değer kalmış. Düzeltmemi ister
+  misin?
+
+✻ Worked for 2m 42s
+
+❯ 151 kayıtın hepsini sil 
+
+● Write(delete_all_osmankbt_im.py)
+  ⎿  Wrote 1 lines to delete_all_osmankbt_im.py
+     import pymssql
+     import sys
+     import io
+     from datetime import datetime
+     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8',
+     errors='replace')
+
+     log_file = open("delete_sagliki_im_log.txt", "a", encoding="utf-8")
+
+     def log(msg):
+         ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+● Script hazır, çalıştırıyorum.
+
+● Bash(cd "C:\Users\Osman KOBAT\email-task-manager\nodejs-app" && python
+      delete_all_osmankbt_im.py)
+  ⎿ [2026-02-23 08:56:29] =================================================
+    =========================================
+    [2026-02-23 08:56:29] OSMANKBT 2026 TUM IM SILME (151 kayit)
+    … +18 lines (ctrl+o to expand)
+
+  ⎿  (timeout 3m)
+
+● Tamamlandı.
+  ┌──────────────────────────┬───────────┐
+  │                          │   Değer   │
+  ├──────────────────────────┼───────────┤
+  │ Silinen                  │ 151 / 151 │
+  ├──────────────────────────┼───────────┤
+  │ Hatalı                   │ 0         │
+  ├──────────────────────────┼───────────┤
+  │ Kalan OSMANKBT IM (2026) │ 0         │
+  └──────────────────────────┴───────────┘
+  2026'daki OSMANKBT tarafından açılan tüm 151 IM kaydı (çekici hareket + sürücü
+   hareket + pozisyon) başarıyla silindi. Veritabanında 2026 için OSMANKBT'ye
+  ait hiçbir IM kaydı kalmadı.
+
+✻ Cooked for 2m 56s

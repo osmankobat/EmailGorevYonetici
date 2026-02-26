@@ -1,0 +1,3 @@
+@echo off
+echo Running blocked-tasks endpoint tests...
+npm run test -- --testPathPattern=tasks-dependencies --testNamePattern="blocked-tasks"
