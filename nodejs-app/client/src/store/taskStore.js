@@ -5,20 +5,22 @@ export const useTaskStore = create((set, get) => ({
   tasks: [],
   currentTask: null,
   loading: false,
-  filters: { status: '', priority: '', category: '', search: '', source: '' },
+  error: null,
+  filters: { status: '', priority: '', category: '', search: '', source: '', assigneeId: '', showHidden: '' },
 
   fetchTasks: async () => {
-    set({ loading: true });
+    set({ loading: true, error: null });
     try {
       const params = new URLSearchParams();
       const { filters } = get();
       Object.entries(filters).forEach(([k, v]) => v && params.append(k, v));
       
       const { data } = await api.get(`/tasks?${params}`);
-      set({ tasks: data, loading: false });
+      set({ tasks: data, loading: false, error: null });
     } catch (error) {
-      set({ loading: false });
-      throw error;
+      const message = error.response?.data?.error || error.message || 'Görevler yüklenemedi';
+      set({ loading: false, error: message });
+      console.error('fetchTasks error:', message);
     }
   },
 

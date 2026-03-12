@@ -1,22 +1,14 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import prisma from '../lib/prisma.js';
-import { authenticate } from '../middleware/auth.js';
+import { authenticate, authorize } from '../middleware/auth.js';
 import { zodValidate } from '../middleware/zodValidation.js';
 import { createUserSchema, updateUserSchema, adminResetPasswordSchema } from '../middleware/zodSchemas.js';
 
 const router = Router();
 
-// Middleware: Admin only
-const adminOnly = (req, res, next) => {
-  if (req.user.role !== 'admin') {
-    return res.status(403).json({ error: 'Bu işlem için admin yetkisi gerekli' });
-  }
-  next();
-};
-
 // Get all users (admin only)
-router.get('/', authenticate, adminOnly, async (req, res) => {
+router.get('/', authenticate, authorize('admin'), async (req, res) => {
   try {
     const users = await prisma.user.findMany({
       select: {
@@ -32,7 +24,7 @@ router.get('/', authenticate, adminOnly, async (req, res) => {
         _count: {
           select: {
             tasks: true,
-            assignedTasks: true
+            createdTasks: true
           }
         }
       },
@@ -45,7 +37,7 @@ router.get('/', authenticate, adminOnly, async (req, res) => {
 });
 
 // Get single user (admin only)
-router.get('/:id', authenticate, adminOnly, async (req, res) => {
+router.get('/:id', authenticate, authorize('admin'), async (req, res) => {
   try {
     const user = await prisma.user.findUnique({
       where: { id: parseInt(req.params.id) },
@@ -62,7 +54,7 @@ router.get('/:id', authenticate, adminOnly, async (req, res) => {
         _count: {
           select: {
             tasks: true,
-            assignedTasks: true,
+            createdTasks: true,
             comments: true,
             timeEntries: true
           }
@@ -81,7 +73,7 @@ router.get('/:id', authenticate, adminOnly, async (req, res) => {
 });
 
 // Create user (admin only)
-router.post('/', authenticate, adminOnly, zodValidate(createUserSchema), async (req, res) => {
+router.post('/', authenticate, authorize('admin'), zodValidate(createUserSchema), async (req, res) => {
   try {
     const { email, username, password, fullName, role } = req.body;
 
@@ -125,7 +117,7 @@ router.post('/', authenticate, adminOnly, zodValidate(createUserSchema), async (
 });
 
 // Update user (admin only)
-router.put('/:id', authenticate, adminOnly, zodValidate(updateUserSchema), async (req, res) => {
+router.put('/:id', authenticate, authorize('admin'), zodValidate(updateUserSchema), async (req, res) => {
   try {
     const { fullName, role, isActive, twoFactorEnabled } = req.body;
     const userId = parseInt(req.params.id);
@@ -172,7 +164,7 @@ router.put('/:id', authenticate, adminOnly, zodValidate(updateUserSchema), async
 });
 
 // Reset user password (admin only)
-router.put('/:id/password', authenticate, adminOnly, zodValidate(adminResetPasswordSchema), async (req, res) => {
+router.put('/:id/password', authenticate, authorize('admin'), zodValidate(adminResetPasswordSchema), async (req, res) => {
   try {
     const { newPassword } = req.body;
 
@@ -197,7 +189,7 @@ router.put('/:id/password', authenticate, adminOnly, zodValidate(adminResetPassw
 });
 
 // Delete user (admin only)
-router.delete('/:id', authenticate, adminOnly, async (req, res) => {
+router.delete('/:id', authenticate, authorize('admin'), async (req, res) => {
   try {
     const userId = parseInt(req.params.id);
 

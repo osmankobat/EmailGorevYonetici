@@ -16,8 +16,8 @@ export function zodValidate(schema, source = 'body') {
           ? req.params
           : req.query;
 
-      // Body boş veya parse edilememiş ise
-      if (source === 'body' && (rawData === undefined || rawData === null || (typeof rawData === 'object' && Object.keys(rawData).length === 0))) {
+      // Body parse edilememiş ise
+      if (source === 'body' && (rawData === undefined || rawData === null)) {
         return res.status(400).json({
           error: 'Validation failed',
           details: [{ field: 'body', message: 'Request body boş veya geçersiz JSON formatında' }]

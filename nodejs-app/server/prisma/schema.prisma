@@ -28,15 +28,17 @@ model User {
   emailVerifyExpires  DateTime?
 
   // Gmail sync fields
-  gmailConnectedAt  DateTime?
-  gmailAutoSync     Boolean   @default(false)
-  gmailSyncInterval Int       @default(30)
+  gmailConnectedAt      DateTime?
+  gmailAutoSync         Boolean   @default(false)
+  gmailSyncInterval     Int       @default(30)
+  gmailAutoTaskCreation Boolean   @default(true)
 
   // Google Chat fields
   chatCredentials  String?
   chatConnectedAt  DateTime?
 
   tasks               Task[]
+  createdTasks        Task[]              @relation("CreatedTasks")
   notes               TaskNote[]
   timeEntries         TimeEntry[]
   filterSets          FilterSet[]
@@ -44,7 +46,7 @@ model User {
   activities          Activity[]
   notifications       Notification[]
   reportTemplates     ReportTemplate[]
-  assignedTasks       Task[]              @relation("AssignedTasks")
+  taskHistories       TaskHistory[]
   projects            Project[]
   projectMembers      ProjectMember[]
   refreshTokens       RefreshToken[]
@@ -52,6 +54,14 @@ model User {
   emailSyncs          EmailSync[]
   chatSpaces          ChatSpace[]
   passwordResetTokens PasswordResetToken[]
+  userNotes           UserNote[]
+  hiddenTasks         TaskUserHidden[]
+  projectAttachments  ProjectAttachment[]
+  projectActivities   ProjectActivity[]
+  boards              Board[]             @relation("BoardCreator")
+  boardMembers        BoardMember[]
+  cards               Card[]              @relation("CardCreator")
+  apiKeys             ApiKey[]
 }
 
 model Project {
@@ -69,6 +79,9 @@ model Project {
   owner       User      @relation(fields: [ownerId], references: [id])
   tasks       Task[]
   members     ProjectMember[]
+  attachments ProjectAttachment[]
+  activities  ProjectActivity[]
+  boards      Board[]
 
   @@index([ownerId])
   @@index([status])
@@ -136,6 +149,7 @@ model Task {
   projectName     String?
   milestone       String?
   assigneeId      Int?
+  createdById     Int?
   projectId       Int?
   version         Int       @default(1)
   createdAt       DateTime  @default(now())
@@ -143,8 +157,10 @@ model Task {
   completedAt     DateTime?
   startDate       DateTime?
   source          String    @default("manual")
+  isHidden        Boolean   @default(false)
 
   assignee        User?     @relation(fields: [assigneeId], references: [id])
+  createdBy       User?     @relation("CreatedTasks", fields: [createdById], references: [id])
   project         Project?  @relation(fields: [projectId], references: [id])
   notes           TaskNote[]
   attachments     TaskAttachment[]
@@ -158,10 +174,12 @@ model Task {
   comments        Comment[]
   activities      Activity[]
   notifications   Notification[]
-  assignedTo      User?               @relation("AssignedTasks", fields: [assigneeId], references: [id])
   chatMessages    ChatMessage[]
-  
+  userHiddenBy    TaskUserHidden[]
+  cards           Card[]
+
   @@index([assigneeId])
+  @@index([createdById])
   @@index([status])
   @@index([priority])
   @@index([dueDate])
@@ -209,12 +227,15 @@ model TaskHistory {
   newValue          String?
   changeDescription String?
   changedBy         String?
+  changedById       Int?
   changedAt         DateTime @default(now())
 
   task              Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  changedByUser     User?    @relation(fields: [changedById], references: [id])
 
   @@index([taskId])
   @@index([changedAt])
+  @@index([changedById])
 }
 
 model SubTask {
@@ -392,17 +413,20 @@ model TaskDependency {
 
 model Comment {
   id        Int      @id @default(autoincrement())
-  taskId    Int
+  taskId    Int?
+  cardId    Int?
   userId    Int
   content   String
   mentions  String   @default("[]") // JSON array of user IDs
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   
-  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  task      Task?    @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  card      Card?    @relation(fields: [cardId], references: [id], onDelete: Cascade)
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   
   @@index([taskId])
+  @@index([cardId])
   @@index([userId])
 }
 
@@ -520,9 +544,286 @@ model ChatMessage {
   attachments   String?    // JSON array: [{name, contentType, downloadUrl, thumbnailUrl}]
   reactions     String?    // JSON array: [{emoji, count, userNames}]
   isSentByMe    Boolean    @default(false)
+  editedAt      DateTime?
   fetchedAt     DateTime   @default(now())
   space         ChatSpace  @relation(fields: [spaceId], references: [id], onDelete: Cascade)
   task          Task?      @relation(fields: [taskId], references: [id])
   @@unique([spaceId, messageId])
   @@index([spaceId])
+}
+
+model UserNote {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  title     String?
+  content   String
+  color     String   @default("#fef3c7")
+  isPinned  Boolean  @default(false)
+  pin       String?
+  isLocked  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model TaskUserHidden {
+  id        Int      @id @default(autoincrement())
+  taskId    Int
+  userId    Int
+  createdAt DateTime @default(now())
+
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, userId])
+  @@index([taskId])
+  @@index([userId])
+}
+
+model ProjectAttachment {
+  id          Int      @id @default(autoincrement())
+  projectId   Int
+  filename    String
+  filePath    String
+  fileSize    Int?
+  fileType    String?
+  uploadedById Int
+  description String?
+  uploadedAt  DateTime @default(now())
+
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  uploadedBy  User     @relation(fields: [uploadedById], references: [id])
+
+  @@index([projectId])
+  @@index([uploadedById])
+}
+
+model ProjectActivity {
+  id          Int      @id @default(autoincrement())
+  projectId   Int
+  userId      Int
+  action      String
+  details     String?
+  createdAt   DateTime @default(now())
+
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user        User     @relation(fields: [userId], references: [id])
+
+  @@index([projectId, createdAt])
+  @@index([userId])
+}
+
+model Board {
+  id              Int       @id @default(autoincrement())
+  title           String
+  description     String?
+  icon            String?
+  projectId       Int?
+  createdById     Int
+  isTemplate      Boolean   @default(false)
+  templateName    String?
+  showDescription Boolean   @default(false)
+  shareToken      String?   @unique
+  isPublic        Boolean   @default(false)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  project         Project?  @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  createdBy       User      @relation("BoardCreator", fields: [createdById], references: [id])
+  views           BoardView[]
+  properties      BoardProperty[]
+  cards           Card[]
+  members         BoardMember[]
+  cardTemplates   CardTemplate[]
+
+  @@index([projectId])
+  @@index([createdById])
+  @@index([isTemplate])
+  @@index([shareToken])
+}
+
+model BoardMember {
+  id        Int      @id @default(autoincrement())
+  boardId   Int
+  userId    Int
+  role      String   @default("editor")
+  createdAt DateTime @default(now())
+
+  board     Board    @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([boardId, userId])
+  @@index([boardId])
+  @@index([userId])
+}
+
+model BoardProperty {
+  id          Int      @id @default(autoincrement())
+  boardId     Int
+  name        String
+  type        String
+  options     String?
+  orderIndex  Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  board       Board    @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  values      CardPropertyValue[]
+
+  @@index([boardId])
+  @@index([boardId, orderIndex])
+}
+
+model BoardView {
+  id               Int      @id @default(autoincrement())
+  boardId          Int
+  title            String
+  type             String
+  visibleProperties String?
+  filter           String?
+  sortRules        String?
+  groupById        String?
+  cardOrder        String?
+  columnWidths     String?
+  calendarDateProp String?
+  hiddenGroups     String?
+  wipLimits        String?
+  columnOrder      String?
+  coverImageProp   String?
+  rowHeight        String   @default("medium")
+  calculations     String?
+  orderIndex       Int      @default(0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  board            Board    @relation(fields: [boardId], references: [id], onDelete: Cascade)
+
+  @@index([boardId])
+  @@index([boardId, orderIndex])
+}
+
+model Card {
+  id             Int       @id @default(autoincrement())
+  boardId        Int
+  taskId         Int?
+  title          String
+  icon           String?
+  coverImage     String?
+  isArchived     Boolean   @default(false)
+  orderIndex     Int       @default(0)
+  createdById    Int
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  board          Board     @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  task           Task?     @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  createdBy      User      @relation("CardCreator", fields: [createdById], references: [id])
+  propertyValues CardPropertyValue[]
+  contentBlocks  CardContentBlock[]
+  comments       Comment[]
+  attachments    CardAttachment[]
+
+  @@index([boardId])
+  @@index([taskId])
+  @@index([boardId, isArchived])
+  @@index([createdById])
+}
+
+model CardPropertyValue {
+  id         Int      @id @default(autoincrement())
+  cardId     Int
+  propertyId Int
+  value      String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  card       Card          @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  property   BoardProperty @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  @@unique([cardId, propertyId])
+  @@index([cardId])
+  @@index([propertyId])
+  @@index([propertyId, value])
+}
+
+model CardContentBlock {
+  id         Int      @id @default(autoincrement())
+  cardId     Int
+  type       String
+  content    String?
+  orderIndex Int      @default(0)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  card       Card     @relation(fields: [cardId], references: [id], onDelete: Cascade)
+
+  @@index([cardId])
+  @@index([cardId, orderIndex])
+}
+
+model CardTemplate {
+  id         Int      @id @default(autoincrement())
+  boardId    Int
+  title      String
+  icon       String?
+  properties String?
+  content    String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  board      Board    @relation(fields: [boardId], references: [id], onDelete: Cascade)
+
+  @@index([boardId])
+}
+
+model CardAttachment {
+  id           Int      @id @default(autoincrement())
+  cardId       Int
+  filename     String
+  filePath     String
+  fileSize     Int?
+  fileType     String?
+  uploadedById Int
+  description  String?
+  uploadedAt   DateTime @default(now())
+
+  card         Card     @relation(fields: [cardId], references: [id], onDelete: Cascade)
+
+  @@index([cardId])
+}
+
+model ActionHistory {
+  id         Int      @id @default(autoincrement())
+  boardId    Int
+  userId     Int
+  actionType String
+  entityType String
+  entityId   Int
+  oldData    String?
+  newData    String?
+  createdAt  DateTime @default(now())
+
+  @@index([boardId, userId])
+  @@index([boardId, createdAt])
+}
+
+model ApiKey {
+  id          Int       @id @default(autoincrement())
+  userId      Int
+  name        String
+  keyHash     String    @unique
+  keyPrefix   String
+  permissions String    @default("read_write")
+  lastUsedAt  DateTime?
+  expiresAt   DateTime?
+  isRevoked   Boolean   @default(false)
+  createdAt   DateTime  @default(now())
+
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([keyHash])
 }

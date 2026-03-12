@@ -1,8 +1,9 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import prisma from '../lib/prisma.js';
-import { authenticate } from '../middleware/auth.js';
+import { authenticate, authorize } from '../middleware/auth.js';
 import TokenService from '../services/TokenService.js';
 import OtpService from '../services/OtpService.js';
 import { emailService } from '../services/EmailService.js';
@@ -678,12 +679,8 @@ router.post('/reset-password', zodValidate(resetPasswordSchema), async (req, res
 });
 
 // Get AI settings
-router.get('/ai-settings', authenticate, async (req, res) => {
+router.get('/ai-settings', authenticate, authorize('admin'), async (req, res) => {
   try {
-    if (req.user.role !== 'admin') {
-      return res.status(403).json({ error: 'Sadece adminler AI ayarlarini gorebilir' });
-    }
-
     res.json({
       provider: process.env.AI_PROVIDER || 'gemini',
       hasGeminiKey: !!process.env.GEMINI_API_KEY && !process.env.GEMINI_API_KEY.includes('your-'),
@@ -701,12 +698,8 @@ router.get('/ai-settings', authenticate, async (req, res) => {
 });
 
 // Update AI settings
-router.put('/ai-settings', authenticate, async (req, res) => {
+router.put('/ai-settings', authenticate, authorize('admin'), async (req, res) => {
   try {
-    if (req.user.role !== 'admin') {
-      return res.status(403).json({ error: 'Sadece adminler AI ayarlarini degistirebilir' });
-    }
-
     const { provider, geminiKey, openaiKey } = req.body;
 
     if (provider) process.env.AI_PROVIDER = provider;
@@ -734,6 +727,137 @@ router.put('/ai-settings', authenticate, async (req, res) => {
     }
 
     fs.writeFileSync(envPath, envContent);
+
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// List all active users (for task assignment dropdowns - available to all authenticated users)
+router.get('/users', authenticate, async (req, res) => {
+  try {
+    const users = await prisma.user.findMany({
+      where: { isActive: true },
+      select: {
+        id: true,
+        username: true,
+        fullName: true,
+        email: true
+      },
+      orderBy: { fullName: 'asc' }
+    });
+    res.json(users);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// ── API Key Management ──────────────────────────────────────
+
+// GET /api/auth/api-keys - List user's API keys
+router.get('/api-keys', authenticate, async (req, res) => {
+  try {
+    const keys = await prisma.apiKey.findMany({
+      where: { userId: req.user.id },
+      select: {
+        id: true,
+        name: true,
+        keyPrefix: true,
+        permissions: true,
+        lastUsedAt: true,
+        expiresAt: true,
+        isRevoked: true,
+        createdAt: true
+      },
+      orderBy: { createdAt: 'desc' }
+    });
+    res.json(keys);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// POST /api/auth/api-keys - Create new API key
+router.post('/api-keys', authenticate, async (req, res) => {
+  try {
+    const { name, permissions = 'read_write', expiresIn } = req.body;
+
+    if (!name || !name.trim()) {
+      return res.status(400).json({ error: 'API key adi zorunludur' });
+    }
+
+    if (!['read_write', 'read_only'].includes(permissions)) {
+      return res.status(400).json({ error: 'Gecersiz yetki tipi. read_write veya read_only olmali' });
+    }
+
+    // Max 10 active keys per user
+    const activeCount = await prisma.apiKey.count({
+      where: { userId: req.user.id, isRevoked: false }
+    });
+
+    if (activeCount >= 10) {
+      return res.status(400).json({ error: 'Maksimum 10 aktif API key olusturabilirsiniz' });
+    }
+
+    // Generate key: etm_ + 48 random bytes hex
+    const rawKey = 'etm_' + crypto.randomBytes(48).toString('hex');
+    const keyHash = crypto.createHash('sha256').update(rawKey).digest('hex');
+    const keyPrefix = rawKey.substring(0, 12);
+
+    // Calculate expiry
+    let expiresAt = null;
+    if (expiresIn === '30d') expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    else if (expiresIn === '90d') expiresAt = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000);
+    else if (expiresIn === '1y') expiresAt = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
+
+    const apiKey = await prisma.apiKey.create({
+      data: {
+        userId: req.user.id,
+        name: name.trim(),
+        keyHash,
+        keyPrefix,
+        permissions,
+        expiresAt
+      },
+      select: {
+        id: true,
+        name: true,
+        keyPrefix: true,
+        permissions: true,
+        expiresAt: true,
+        createdAt: true
+      }
+    });
+
+    res.status(201).json({
+      ...apiKey,
+      key: rawKey,
+      warning: 'Bu anahtari simdi kaydedin. Tekrar gosterilemez.'
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// DELETE /api/auth/api-keys/:id - Revoke API key
+router.delete('/api-keys/:id', authenticate, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id);
+    if (isNaN(id)) return res.status(400).json({ error: 'Gecersiz API key ID' });
+
+    const apiKey = await prisma.apiKey.findFirst({
+      where: { id, userId: req.user.id }
+    });
+
+    if (!apiKey) {
+      return res.status(404).json({ error: 'API key bulunamadi' });
+    }
+
+    await prisma.apiKey.update({
+      where: { id },
+      data: { isRevoked: true }
+    });
 
     res.json({ success: true });
   } catch (error) {

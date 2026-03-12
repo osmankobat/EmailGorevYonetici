@@ -3,12 +3,14 @@ class NotificationService {
     this.eventSource = null;
     this.listeners = new Set();
     this.permission = 'default';
+    this.reconnectAttempts = 0;
+    this.maxReconnectAttempts = 10;
+    this.reconnectTimer = null;
   }
 
   // Browser notification izni iste
   async requestPermission() {
     if (!('Notification' in window)) {
-      console.warn('Browser does not support notifications');
       return false;
     }
 
@@ -38,16 +40,20 @@ class NotificationService {
     this.eventSource.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data);
+        // Başarılı mesaj alındığında reconnect sayacını sıfırla
+        this.reconnectAttempts = 0;
         this.handleNotification(data);
       } catch (e) {
-        console.error('Notification parse error:', e);
+        // parse error
       }
     };
 
     this.eventSource.onerror = () => {
       this.disconnect();
-      // Reconnect after 5 seconds
-      setTimeout(() => this.connect(), 5000);
+      if (this.reconnectAttempts >= this.maxReconnectAttempts) return;
+      const delay = Math.min(1000 * 2 ** this.reconnectAttempts, 60000);
+      this.reconnectAttempts++;
+      this.reconnectTimer = setTimeout(() => this.connect(), delay);
     };
   }
 
@@ -55,6 +61,10 @@ class NotificationService {
     if (this.eventSource) {
       this.eventSource.close();
       this.eventSource = null;
+    }
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
     }
   }
 
@@ -71,17 +81,66 @@ class NotificationService {
 
   handleNotification(data) {
     if (data.type === 'connected') {
-      console.log('🔔 Notification stream connected');
       return;
     }
 
     if (data.type === 'reminder') {
-      // Browser notification
       this.showBrowserNotification(data);
-      
-      // Notify listeners (for in-app notifications)
-      this.listeners.forEach(listener => listener(data));
     }
+
+    if (data.type === 'chat_message') {
+      this.showChatNotification(data);
+    }
+
+    if (data.type === 'notification') {
+      this.showGenericNotification(data.payload || data);
+    }
+
+    // Tüm eventleri listener'lara ilet
+    this.listeners.forEach(listener => listener(data));
+  }
+
+  showChatNotification(data) {
+    if (this.permission !== 'granted') return;
+
+    const notification = new Notification(`${data.senderName || 'Yeni Mesaj'}`, {
+      body: data.text || 'Yeni mesaj',
+      icon: '/favicon.ico',
+      tag: `chat-${data.messageId}`,
+      requireInteraction: false
+    });
+
+    notification.onclick = () => {
+      window.focus();
+      window.location.href = '/google-chat';
+      notification.close();
+    };
+
+    setTimeout(() => notification.close(), 8000);
+  }
+
+  showGenericNotification(data) {
+    if (this.permission !== 'granted') return;
+
+    const titles = {
+      assignment: 'Görev Atandı',
+      task_created: 'Yeni Görev',
+    };
+
+    const notification = new Notification(titles[data.type] || 'Bildirim', {
+      body: data.message || '',
+      icon: '/favicon.ico',
+      tag: `notif-${data.taskId || Date.now()}`,
+      requireInteraction: false
+    });
+
+    notification.onclick = () => {
+      window.focus();
+      if (data.taskId) window.location.href = `/tasks/${data.taskId}`;
+      notification.close();
+    };
+
+    setTimeout(() => notification.close(), 8000);
   }
 
   showBrowserNotification(data) {

@@ -83,13 +83,32 @@ const router = Router();
 // Get all tasks
 router.get('/', authenticate, async (req, res) => {
   try {
-    const { status, priority, category, search, view, source } = req.query;
-    
+    const { status, priority, category, search, view, source, assigneeId, showHidden } = req.query;
+
     const where = {};
+    const isAdmin = req.user.role === 'admin';
+
+    // Per-user hiding logic:
+    // Admin: sees everything (no filter). showHidden param ignored for admin.
+    // Non-admin: hide tasks where isHidden=true (admin-hidden) AND tasks in user's TaskUserHidden
+    if (!isAdmin) {
+      if (showHidden === 'true') {
+        // User wants to see their own hidden tasks too - but still hide admin-hidden ones
+        where.isHidden = false;
+      } else {
+        // Default: hide admin-hidden AND user-hidden tasks
+        where.AND = [
+          { isHidden: false },
+          { userHiddenBy: { none: { userId: req.user.id } } }
+        ];
+      }
+    }
+
     if (status) where.status = status;
     if (priority) where.priority = priority;
     if (category) where.category = category;
     if (source) where.source = source;
+    if (assigneeId) where.assigneeId = parseInt(assigneeId);
     if (search) {
       where.OR = [
         { title: { contains: search } },
@@ -127,12 +146,25 @@ router.get('/', authenticate, async (req, res) => {
         subtasks: true,
         notes: { take: 3, orderBy: { createdAt: 'desc' } },
         taskTags: { include: { tag: true } },
-        _count: { select: { attachments: true, notes: true } }
+        assignee: { select: { id: true, username: true, fullName: true, email: true } },
+        createdBy: { select: { id: true, username: true, fullName: true, email: true } },
+        _count: { select: { attachments: true, notes: true } },
+        userHiddenBy: {
+          where: { userId: req.user.id },
+          select: { id: true }
+        }
       },
       orderBy: { createdAt: 'desc' }
     });
 
-    res.json(tasks);
+    // Add isHiddenByMe flag for client
+    const tasksWithHiddenFlag = tasks.map(t => ({
+      ...t,
+      isHiddenByMe: t.userHiddenBy?.length > 0,
+      userHiddenBy: undefined
+    }));
+
+    res.json(tasksWithHiddenFlag);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -172,14 +204,78 @@ router.get('/:id', authenticate, async (req, res) => {
         subtasks: { orderBy: { orderIndex: 'asc' } },
         notes: { orderBy: { createdAt: 'desc' }, include: { createdBy: { select: { username: true } } } },
         attachments: true,
-        history: { orderBy: { changedAt: 'desc' }, take: 20 },
+        history: {
+          orderBy: { changedAt: 'desc' },
+          take: 20,
+          include: {
+            changedByUser: { select: { id: true, username: true, fullName: true } }
+          }
+        },
         timeEntries: { orderBy: { startTime: 'desc' } },
-        taskTags: { include: { tag: true } }
+        taskTags: { include: { tag: true } },
+        assignee: { select: { id: true, username: true, fullName: true, email: true } },
+        createdBy: { select: { id: true, username: true, fullName: true, email: true } }
       }
     });
 
     if (!task) return res.status(404).json({ error: 'Görev bulunamadı' });
     res.json(task);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Toggle task hidden status
+// Admin: toggles isHidden (global hide - hidden from everyone except admin)
+// User: toggles personal hide via TaskUserHidden (hidden only for that user)
+router.patch('/:id/toggle-hidden', authenticate, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id);
+    const isAdmin = req.user.role === 'admin';
+    const existing = await prisma.task.findUnique({ where: { id } });
+    if (!existing) return res.status(404).json({ error: 'Görev bulunamadı' });
+
+    if (isAdmin) {
+      // Admin: toggle global isHidden flag
+      const task = await prisma.task.update({
+        where: { id },
+        data: { isHidden: !existing.isHidden }
+      });
+
+      await prisma.taskHistory.create({
+        data: {
+          taskId: id,
+          version: task.version,
+          changeType: 'updated',
+          fieldName: 'isHidden',
+          oldValue: String(existing.isHidden),
+          newValue: String(task.isHidden),
+          changedBy: req.user.email,
+          changedById: req.user.id
+        }
+      });
+
+      res.json({ ...task, isHiddenByMe: task.isHidden });
+    } else {
+      // User: toggle personal hide via TaskUserHidden
+      const existingHide = await prisma.taskUserHidden.findUnique({
+        where: { taskId_userId: { taskId: id, userId: req.user.id } }
+      });
+
+      if (existingHide) {
+        // Unhide - remove from personal hidden list
+        await prisma.taskUserHidden.delete({
+          where: { id: existingHide.id }
+        });
+        res.json({ ...existing, isHiddenByMe: false });
+      } else {
+        // Hide - add to personal hidden list
+        await prisma.taskUserHidden.create({
+          data: { taskId: id, userId: req.user.id }
+        });
+        res.json({ ...existing, isHiddenByMe: true });
+      }
+    }
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -389,6 +485,46 @@ router.post('/:id/subtasks', authenticate, zodValidate(subtaskSchema), async (re
   }
 });
 
+// Edit subtask
+router.patch('/subtasks/:id', authenticate, async (req, res) => {
+  try {
+    const subtaskId = parseInt(req.params.id);
+    const { title, description } = req.body;
+
+    if (!title || !title.trim()) {
+      return res.status(400).json({ error: 'Alt görev başlığı gerekli' });
+    }
+
+    const subtask = await prisma.subTask.findUnique({ where: { id: subtaskId } });
+    if (!subtask) return res.status(404).json({ error: 'Alt görev bulunamadı' });
+
+    const updated = await prisma.subTask.update({
+      where: { id: subtaskId },
+      data: {
+        title: title.trim(),
+        ...(description !== undefined && { description: description?.trim() || null })
+      }
+    });
+    res.json(updated);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Delete subtask
+router.delete('/subtasks/:id', authenticate, async (req, res) => {
+  try {
+    const subtaskId = parseInt(req.params.id);
+    const subtask = await prisma.subTask.findUnique({ where: { id: subtaskId } });
+    if (!subtask) return res.status(404).json({ error: 'Alt görev bulunamadı' });
+
+    await prisma.subTask.delete({ where: { id: subtaskId } });
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 // Toggle subtask
 router.patch('/subtasks/:id/toggle', authenticate, async (req, res) => {
   try {
@@ -468,6 +604,8 @@ router.post('/filter', authenticate, zodValidate(taskFilterCriteriaSchema), asyn
         subtasks: true,
         notes: { take: 3, orderBy: { createdAt: 'desc' } },
         taskTags: { include: { tag: true } },
+        assignee: { select: { id: true, username: true, fullName: true, email: true } },
+        createdBy: { select: { id: true, username: true, fullName: true, email: true } },
         _count: { select: { attachments: true, notes: true } }
       },
       orderBy: { createdAt: 'desc' }

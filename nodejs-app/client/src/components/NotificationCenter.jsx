@@ -1,14 +1,30 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Bell, X, Check, Clock, AlertCircle } from 'lucide-react';
+import { Bell, X, Check, Clock, AlertCircle, MessageSquare, UserPlus, ChevronDown } from 'lucide-react';
 import { notificationService } from '../services/notificationService';
 import api from '../services/api';
+
+function formatRelativeTime(date) {
+  if (!date) return '';
+  const now = new Date();
+  const d = new Date(date);
+  const diff = now - d;
+  if (diff < 0) return 'simdi';
+  if (diff < 60000) return 'az once';
+  if (diff < 3600000) return `${Math.floor(diff / 60000)} dk once`;
+  if (diff < 86400000) return `${Math.floor(diff / 3600000)} saat once`;
+  if (diff < 604800000) return `${Math.floor(diff / 86400000)} gun once`;
+  return d.toLocaleDateString('tr-TR');
+}
 
 export default function NotificationCenter() {
   const [notifications, setNotifications] = useState([]);
   const [showPanel, setShowPanel] = useState(false);
   const [permissionGranted, setPermissionGranted] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   useEffect(() => {
     // Request notification permission
@@ -19,11 +35,30 @@ export default function NotificationCenter() {
     // Connect to SSE
     notificationService.connect();
 
-    // Listen for notifications
+    // Listen for notifications (with SSE dedup)
     const unsubscribe = notificationService.addListener((data) => {
-      setNotifications(prev => [{ ...data, read: false, receivedAt: new Date() }, ...prev].slice(0, 20));
+      if (data.type === 'chat_message') {
+        setNotifications(prev => {
+          if (data.id && prev.some(n => n.id === data.id)) return prev;
+          return [{
+            ...data,
+            type: 'chat_message',
+            read: false,
+            receivedAt: new Date(),
+            message: `${data.senderName}: ${data.text || 'Yeni mesaj'}`
+          }, ...prev].slice(0, 30);
+        });
+      } else {
+        setNotifications(prev => {
+          if (data.id && prev.some(n => n.id === data.id)) return prev;
+          return [{ ...data, read: false, receivedAt: new Date() }, ...prev].slice(0, 30);
+        });
+      }
       setUnreadCount(prev => prev + 1);
     });
+
+    // Fetch persisted notifications from DB
+    fetchPersistedNotifications(1);
 
     // Fetch upcoming reminders
     fetchUpcoming();
@@ -33,6 +68,39 @@ export default function NotificationCenter() {
       notificationService.disconnect();
     };
   }, []);
+
+  const fetchPersistedNotifications = async (page) => {
+    try {
+      const { data } = await api.get(`/notifications?limit=20&page=${page}`);
+      setNotifications(prev => {
+        const existingIds = new Set(prev.map(n => n.id));
+        const persisted = (data.data || [])
+          .filter(n => !existingIds.has(n.id))
+          .map(n => ({
+            ...n,
+            taskTitle: n.task?.title || n.taskTitle,
+            taskId: n.taskId || n.task?.id,
+          }));
+        return [...prev, ...persisted];
+      });
+      if (typeof data.unreadCount === 'number') {
+        setUnreadCount(data.unreadCount);
+      }
+      setHasMore(data.pagination?.hasNext || false);
+      setCurrentPage(page);
+    } catch (error) {
+      console.error('Bildirimleri yukleme hatasi:', error);
+    }
+  };
+
+  const loadMore = async () => {
+    setLoadingMore(true);
+    try {
+      await fetchPersistedNotifications(currentPage + 1);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   const fetchUpcoming = async () => {
     try {
@@ -59,19 +127,27 @@ export default function NotificationCenter() {
     const d = new Date(date);
     const now = new Date();
     const diff = d - now;
-    
-    if (diff < 0) return 'Geçmiş';
-    if (diff < 60000) return 'Şimdi';
+
+    if (diff < 0) return 'Gecmis';
+    if (diff < 60000) return 'Simdi';
     if (diff < 3600000) return `${Math.round(diff / 60000)} dk sonra`;
     return d.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
   };
 
-  const markAllRead = () => {
+  const markAllRead = async () => {
+    try { await api.patch('/notifications/read-all'); } catch {}
     setNotifications(prev => prev.map(n => ({ ...n, read: true })));
     setUnreadCount(0);
   };
 
-  const removeNotification = (id) => {
+  const markAsRead = async (id) => {
+    try { await api.patch(`/notifications/${id}/read`); } catch {}
+    setNotifications(prev => prev.map(n => n.id === id ? { ...n, read: true } : n));
+    setUnreadCount(prev => Math.max(0, prev - 1));
+  };
+
+  const removeNotification = async (id) => {
+    try { await api.delete(`/notifications/${id}`); } catch {}
     setNotifications(prev => prev.filter(n => n.id !== id));
   };
 
@@ -102,7 +178,7 @@ export default function NotificationCenter() {
               <h3 className="font-semibold">Bildirimler</h3>
               {unreadCount > 0 && (
                 <button onClick={markAllRead} className="text-xs text-blue-600 hover:underline">
-                  Tümünü okundu işaretle
+                  Tumunu okundu isaretl
                 </button>
               )}
             </div>
@@ -110,10 +186,10 @@ export default function NotificationCenter() {
             {!permissionGranted && (
               <div className="p-3 bg-yellow-50 dark:bg-yellow-900/20 border-b dark:border-gray-700">
                 <p className="text-sm text-yellow-700 dark:text-yellow-400 mb-2">
-                  Masaüstü bildirimleri kapalı
+                  Masaustu bildirimleri kapali
                 </p>
                 <button onClick={requestPermission} className="text-xs btn-primary py-1">
-                  İzin Ver
+                  Izin Ver
                 </button>
               </div>
             )}
@@ -125,49 +201,102 @@ export default function NotificationCenter() {
                   <p>Bildirim yok</p>
                 </div>
               ) : (
-                notifications.map(notification => (
-                  <div
-                    key={`${notification.type}-${notification.id}`}
-                    className={`p-3 border-b dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700/50 ${
-                      !notification.read ? 'bg-blue-50 dark:bg-blue-900/20' : ''
-                    }`}
-                  >
-                    <div className="flex items-start gap-3">
-                      <div className={`p-2 rounded-full ${
-                        notification.type === 'reminder' 
-                          ? 'bg-red-100 dark:bg-red-900/30' 
-                          : 'bg-blue-100 dark:bg-blue-900/30'
-                      }`}>
-                        {notification.type === 'reminder' ? (
-                          <AlertCircle className="w-4 h-4 text-red-600 dark:text-red-400" />
-                        ) : (
-                          <Clock className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                        )}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <Link
-                          to={`/tasks/${notification.taskId}`}
-                          onClick={() => setShowPanel(false)}
-                          className="text-sm font-medium hover:text-blue-600 block truncate"
-                        >
-                          {notification.taskTitle}
-                        </Link>
-                        <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{notification.message}</p>
-                        {notification.type === 'upcoming' && notification.reminderTime && (
-                          <p className="text-xs text-blue-600 mt-1">
-                            {formatTime(notification.reminderTime)}
+                <>
+                  {notifications.map(notification => (
+                    <div
+                      key={`${notification.type}-${notification.id}`}
+                      className={`p-3 border-b dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700/50 ${
+                        !notification.read ? 'bg-blue-50 dark:bg-blue-900/20' : ''
+                      }`}
+                    >
+                      <div className="flex items-start gap-3">
+                        {/* Icon with unread dot */}
+                        <div className="relative">
+                          {!notification.read && (
+                            <div className="absolute -left-1 top-1/2 -translate-y-1/2 w-2 h-2 bg-blue-500 rounded-full" />
+                          )}
+                          <div className={`p-2 rounded-full ${
+                            notification.type === 'chat_message'
+                              ? 'bg-green-100 dark:bg-green-900/30'
+                              : notification.type === 'reminder'
+                                ? 'bg-red-100 dark:bg-red-900/30'
+                                : notification.type === 'assignment'
+                                  ? 'bg-purple-100 dark:bg-purple-900/30'
+                                  : 'bg-blue-100 dark:bg-blue-900/30'
+                          }`}>
+                            {notification.type === 'chat_message' ? (
+                              <MessageSquare className="w-4 h-4 text-green-600 dark:text-green-400" />
+                            ) : notification.type === 'reminder' ? (
+                              <AlertCircle className="w-4 h-4 text-red-600 dark:text-red-400" />
+                            ) : notification.type === 'assignment' ? (
+                              <UserPlus className="w-4 h-4 text-purple-600 dark:text-purple-400" />
+                            ) : (
+                              <Clock className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <Link
+                            to={notification.type === 'chat_message' ? '/google-chat' : `/tasks/${notification.taskId}`}
+                            onClick={() => {
+                              if (!notification.read) markAsRead(notification.id);
+                              setShowPanel(false);
+                            }}
+                            className={`text-sm hover:text-blue-600 block truncate ${
+                              !notification.read ? 'font-semibold' : 'font-normal'
+                            }`}
+                          >
+                            {notification.type === 'chat_message' ? (notification.spaceName || 'Google Chat') : notification.taskTitle}
+                          </Link>
+                          <p className={`text-xs mt-0.5 ${!notification.read ? 'text-gray-600 dark:text-gray-300' : 'text-gray-500 dark:text-gray-400 opacity-60'}`}>
+                            {notification.message}
                           </p>
-                        )}
+                          <div className="flex items-center gap-2 mt-1">
+                            {notification.type === 'upcoming' && notification.reminderTime && (
+                              <span className="text-xs text-blue-600">
+                                {formatTime(notification.reminderTime)}
+                              </span>
+                            )}
+                            <span className="text-xs text-gray-400">
+                              {formatRelativeTime(notification.createdAt || notification.receivedAt)}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-0.5">
+                          {!notification.read && (
+                            <button
+                              onClick={(e) => { e.stopPropagation(); markAsRead(notification.id); }}
+                              className="text-gray-400 hover:text-blue-600 mr-0.5"
+                              title="Okundu isaretle"
+                            >
+                              <Check className="w-4 h-4" />
+                            </button>
+                          )}
+                          <button
+                            onClick={() => removeNotification(notification.id)}
+                            className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
+                    </div>
+                  ))}
+
+                  {/* Load More */}
+                  {hasMore && (
+                    <div className="p-3 text-center">
                       <button
-                        onClick={() => removeNotification(notification.id)}
-                        className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+                        onClick={loadMore}
+                        disabled={loadingMore}
+                        className="text-sm text-blue-600 hover:text-blue-700 hover:underline flex items-center gap-1 mx-auto"
                       >
-                        <X className="w-4 h-4" />
+                        <ChevronDown className="w-4 h-4" />
+                        {loadingMore ? 'Yukleniyor...' : 'Daha Fazla Yukle'}
                       </button>
                     </div>
-                  </div>
-                ))
+                  )}
+                </>
               )}
             </div>
           </div>

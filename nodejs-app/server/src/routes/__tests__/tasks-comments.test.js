@@ -1,463 +1,185 @@
-/**
- * Tests for Task Comments endpoint
- * Feature: advanced-task-manager-improvements
- * Task 3.4: POST /api/tasks/:id/comments endpoint'i
- * 
- * Prerequisites:
- * Run: npm install --save-dev jest supertest
- * 
- * To run tests:
- * npm test -- tasks-comments.test.js
- */
-
-import { jest } from '@jest/globals';
+import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import request from 'supertest';
 import express from 'express';
-import tasksRouter from '../tasks.js';
-import prisma from '../../lib/prisma.js';
 import jwt from 'jsonwebtoken';
 
-// Mock Prisma
-jest.mock('../../lib/prisma.js', () => ({
+const mockAddComment = jest.fn();
+
+jest.unstable_mockModule('../../services/TaskService.js', () => ({
   __esModule: true,
-  default: {
-    task: {
-      findUnique: jest.fn(),
-    },
-    comment: {
-      create: jest.fn(),
-    },
-    activity: {
-      create: jest.fn(),
-    },
-    notification: {
-      create: jest.fn(),
-    },
-    user: {
-      findMany: jest.fn(),
-    },
-    $transaction: jest.fn(),
-  },
+  buildFilterWhere: jest.fn(),
+  createTask: jest.fn(),
+  updateTask: jest.fn(),
+  addComment: mockAddComment,
 }));
 
-// Create test app
-const createTestApp = () => {
-  const app = express();
-  app.use(express.json());
-  app.use('/api/tasks', tasksRouter);
-  return app;
-};
+const { default: tasksRouter } = await import('../tasks.js');
 
-// Helper to create valid JWT token
-const createToken = (userId = 1, username = 'testuser', email = 'test@example.com') => {
-  return jwt.sign(
-    { id: userId, username, email },
-    process.env.JWT_SECRET || 'test-secret',
-    { expiresIn: '1h' }
-  );
-};
+const app = express();
+app.use(express.json());
+app.use('/api/tasks', tasksRouter);
+
+function createAuthToken(payload = {}) {
+  const user = {
+    id: 1,
+    email: 'comments@test.com',
+    username: 'commenter',
+    role: 'user',
+    ...payload,
+  };
+
+  return jwt.sign(user, process.env.JWT_SECRET || 'test-secret', { expiresIn: '1h' });
+}
 
 describe('POST /api/tasks/:id/comments', () => {
-  let app;
-  let token;
+  let authToken;
 
   beforeEach(() => {
-    app = createTestApp();
-    token = createToken(1, 'testuser', 'test@example.com');
     jest.clearAllMocks();
+    authToken = createAuthToken();
   });
 
-  describe('Unit Tests - Validation', () => {
-    it('should return 401 when no token is provided', async () => {
-      const response = await request(app)
-        .post('/api/tasks/1/comments')
-        .send({ content: 'Test comment' })
-        .expect(401);
-
-      expect(response.body).toHaveProperty('error');
-    });
-
-    it('should return 400 when content is missing', async () => {
-      const response = await request(app)
-        .post('/api/tasks/1/comments')
-        .set('Authorization', `Bearer ${token}`)
-        .send({})
-        .expect(400);
-
-      expect(response.body).toHaveProperty('error');
-      expect(response.body.error).toContain('content is required');
-    });
-
-    it('should return 400 when content is empty string', async () => {
-      const response = await request(app)
-        .post('/api/tasks/1/comments')
-        .set('Authorization', `Bearer ${token}`)
-        .send({ content: '   ' })
-        .expect(400);
-
-      expect(response.body).toHaveProperty('error');
-      expect(response.body.error).toContain('content is required');
-    });
-
-    it('should return 400 when content is not a string', async () => {
-      const response = await request(app)
-        .post('/api/tasks/1/comments')
-        .set('Authorization', `Bearer ${token}`)
-        .send({ content: 123 })
-        .expect(400);
-
-      expect(response.body).toHaveProperty('error');
-      expect(response.body.error).toContain('content is required');
-    });
-
-    it('should return 400 when mentions is not an array', async () => {
-      const response = await request(app)
-        .post('/api/tasks/1/comments')
-        .set('Authorization', `Bearer ${token}`)
-        .send({ content: 'Test comment', mentions: 'not-an-array' })
-        .expect(400);
-
-      expect(response.body).toHaveProperty('error');
-      expect(response.body.error).toContain('Mentions must be an array');
-    });
-
-    it('should return 404 when task does not exist', async () => {
-      prisma.task.findUnique.mockResolvedValueOnce(null);
-
-      const response = await request(app)
-        .post('/api/tasks/1/comments')
-        .set('Authorization', `Bearer ${token}`)
-        .send({ content: 'Test comment' })
-        .expect(404);
-
-      expect(response.body).toHaveProperty('error');
-      expect(response.body.error).toContain('Task not found');
-    });
+  it('should return 401 when no token is provided', async () => {
+    await request(app)
+      .post('/api/tasks/1/comments')
+      .send({ content: 'Test comment' })
+      .expect(401);
   });
 
-  describe('Unit Tests - Comment Creation', () => {
-    const mockTask = {
-      id: 1,
-      title: 'Test Task',
-      description: 'Test Description',
-      status: 'pending',
-      assignee: { id: 1, username: 'testuser' }
-    };
+  it('should return 400 when content is missing', async () => {
+    const res = await request(app)
+      .post('/api/tasks/1/comments')
+      .set('Authorization', `Bearer ${authToken}`)
+      .send({})
+      .expect(400);
 
-    const mockComment = {
-      id: 1,
+    expect(res.body.error).toBe('Validation failed');
+    expect(res.body.details).toEqual(
+      expect.arrayContaining([expect.objectContaining({ field: 'content' })])
+    );
+  });
+
+  it('should return 400 when content is whitespace only', async () => {
+    const res = await request(app)
+      .post('/api/tasks/1/comments')
+      .set('Authorization', `Bearer ${authToken}`)
+      .send({ content: '   ' })
+      .expect(400);
+
+    expect(res.body).toEqual({ error: 'Comment content is required' });
+  });
+
+  it('should return 400 when content is not a string', async () => {
+    const res = await request(app)
+      .post('/api/tasks/1/comments')
+      .set('Authorization', `Bearer ${authToken}`)
+      .send({ content: 123 })
+      .expect(400);
+
+    expect(res.body.error).toBe('Validation failed');
+    expect(res.body.details).toEqual(
+      expect.arrayContaining([expect.objectContaining({ field: 'content' })])
+    );
+  });
+
+  it('should return 400 when mentions is not an array', async () => {
+    const res = await request(app)
+      .post('/api/tasks/1/comments')
+      .set('Authorization', `Bearer ${authToken}`)
+      .send({ content: 'Test comment', mentions: 'not-array' })
+      .expect(400);
+
+    expect(res.body.error).toBe('Validation failed');
+    expect(res.body.details).toEqual(
+      expect.arrayContaining([expect.objectContaining({ field: 'mentions' })])
+    );
+  });
+
+  it('should return 404 when task does not exist', async () => {
+    mockAddComment.mockResolvedValueOnce(null);
+
+    const res = await request(app)
+      .post('/api/tasks/1/comments')
+      .set('Authorization', `Bearer ${authToken}`)
+      .send({ content: 'Task missing' })
+      .expect(404);
+
+    expect(res.body).toEqual({ error: 'Task not found' });
+  });
+
+  it('should create comment successfully without mentions', async () => {
+    const created = {
+      id: 77,
       taskId: 1,
       userId: 1,
       content: 'Test comment',
       mentions: '[]',
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      user: {
-        id: 1,
-        username: 'testuser',
-        fullName: 'Test User',
-        email: 'test@example.com'
-      }
+      user: { id: 1, username: 'commenter', fullName: 'Comment User', email: 'comments@test.com' },
     };
+    mockAddComment.mockResolvedValueOnce(created);
 
-    it('should create a comment successfully without mentions', async () => {
-      prisma.task.findUnique.mockResolvedValueOnce(mockTask);
-      
-      // Mock transaction
-      prisma.$transaction.mockImplementation(async (callback) => {
-        const tx = {
-          comment: {
-            create: jest.fn().mockResolvedValue(mockComment)
-          },
-          activity: {
-            create: jest.fn().mockResolvedValue({})
-          },
-          user: {
-            findMany: jest.fn().mockResolvedValue([])
-          }
-        };
-        return await callback(tx);
-      });
+    const res = await request(app)
+      .post('/api/tasks/1/comments')
+      .set('Authorization', `Bearer ${authToken}`)
+      .send({ content: 'Test comment' })
+      .expect(201);
 
-      const response = await request(app)
-        .post('/api/tasks/1/comments')
-        .set('Authorization', `Bearer ${token}`)
-        .send({ content: 'Test comment' })
-        .expect(201);
-
-      expect(response.body).toHaveProperty('id');
-      expect(response.body).toHaveProperty('content', 'Test comment');
-      expect(response.body).toHaveProperty('user');
-      expect(response.body.user).toHaveProperty('username', 'testuser');
-    });
-
-    it('should create a comment with mentions and send notifications', async () => {
-      const mentionedUsers = [
-        { id: 2, username: 'user2' },
-        { id: 3, username: 'user3' }
-      ];
-
-      prisma.task.findUnique.mockResolvedValueOnce(mockTask);
-      
-      // Mock transaction
-      prisma.$transaction.mockImplementation(async (callback) => {
-        const tx = {
-          comment: {
-            create: jest.fn().mockResolvedValue({
-              ...mockComment,
-              mentions: JSON.stringify([2, 3])
-            })
-          },
-          activity: {
-            create: jest.fn().mockResolvedValue({})
-          },
-          user: {
-            findMany: jest.fn().mockResolvedValue(mentionedUsers)
-          },
-          notification: {
-            create: jest.fn().mockResolvedValue({})
-          }
-        };
-        return await callback(tx);
-      });
-
-      const response = await request(app)
-        .post('/api/tasks/1/comments')
-        .set('Authorization', `Bearer ${token}`)
-        .send({ 
-          content: 'Test comment with @user2 and @user3',
-          mentions: [2, 3]
-        })
-        .expect(201);
-
-      expect(response.body).toHaveProperty('id');
-      expect(response.body).toHaveProperty('content');
-    });
-
-    it('should not send notification to the commenter when they mention themselves', async () => {
-      const mentionedUsers = [
-        { id: 1, username: 'testuser' }, // Same as commenter
-        { id: 2, username: 'user2' }
-      ];
-
-      prisma.task.findUnique.mockResolvedValueOnce(mockTask);
-      
-      let notificationCreateCallCount = 0;
-      
-      // Mock transaction
-      prisma.$transaction.mockImplementation(async (callback) => {
-        const tx = {
-          comment: {
-            create: jest.fn().mockResolvedValue({
-              ...mockComment,
-              mentions: JSON.stringify([1, 2])
-            })
-          },
-          activity: {
-            create: jest.fn().mockResolvedValue({})
-          },
-          user: {
-            findMany: jest.fn().mockResolvedValue(mentionedUsers)
-          },
-          notification: {
-            create: jest.fn().mockImplementation(() => {
-              notificationCreateCallCount++;
-              return Promise.resolve({});
-            })
-          }
-        };
-        return await callback(tx);
-      });
-
-      await request(app)
-        .post('/api/tasks/1/comments')
-        .set('Authorization', `Bearer ${token}`)
-        .send({ 
-          content: 'Test comment',
-          mentions: [1, 2] // Including self
-        })
-        .expect(201);
-
-      // Should only create 1 notification (for user2, not for testuser)
-      expect(notificationCreateCallCount).toBe(1);
-    });
-
-    it('should trim whitespace from comment content', async () => {
-      prisma.task.findUnique.mockResolvedValueOnce(mockTask);
-      
-      // Mock transaction
-      prisma.$transaction.mockImplementation(async (callback) => {
-        const tx = {
-          comment: {
-            create: jest.fn().mockImplementation((data) => {
-              expect(data.data.content).toBe('Test comment');
-              return Promise.resolve({
-                ...mockComment,
-                content: data.data.content
-              });
-            })
-          },
-          activity: {
-            create: jest.fn().mockResolvedValue({})
-          },
-          user: {
-            findMany: jest.fn().mockResolvedValue([])
-          }
-        };
-        return await callback(tx);
-      });
-
-      await request(app)
-        .post('/api/tasks/1/comments')
-        .set('Authorization', `Bearer ${token}`)
-        .send({ content: '  Test comment  ' })
-        .expect(201);
-    });
+    expect(mockAddComment).toHaveBeenCalledWith(
+      1,
+      'Test comment',
+      undefined,
+      expect.objectContaining({ id: 1, username: 'commenter' })
+    );
+    expect(res.body).toEqual(created);
   });
 
-  describe('Unit Tests - Activity and Notification Creation', () => {
-    const mockTask = {
-      id: 1,
-      title: 'Test Task',
-      description: 'Test Description',
-      status: 'pending',
-      assignee: { id: 1, username: 'testuser' }
+  it('should pass mentions to service and return created comment', async () => {
+    const created = {
+      id: 88,
+      taskId: 1,
+      userId: 1,
+      content: 'Hello @u2',
+      mentions: '[2]',
+      user: { id: 1, username: 'commenter', fullName: 'Comment User', email: 'comments@test.com' },
     };
+    mockAddComment.mockResolvedValueOnce(created);
 
-    it('should create an activity record when comment is added', async () => {
-      prisma.task.findUnique.mockResolvedValueOnce(mockTask);
-      
-      let activityCreated = false;
-      
-      // Mock transaction
-      prisma.$transaction.mockImplementation(async (callback) => {
-        const tx = {
-          comment: {
-            create: jest.fn().mockResolvedValue({
-              id: 1,
-              taskId: 1,
-              userId: 1,
-              content: 'Test comment',
-              mentions: '[]',
-              user: { id: 1, username: 'testuser', fullName: 'Test User', email: 'test@example.com' }
-            })
-          },
-          activity: {
-            create: jest.fn().mockImplementation((data) => {
-              activityCreated = true;
-              expect(data.data.action).toBe('commented');
-              expect(data.data.taskId).toBe(1);
-              expect(data.data.userId).toBe(1);
-              return Promise.resolve({});
-            })
-          },
-          user: {
-            findMany: jest.fn().mockResolvedValue([])
-          }
-        };
-        return await callback(tx);
-      });
+    const res = await request(app)
+      .post('/api/tasks/1/comments')
+      .set('Authorization', `Bearer ${authToken}`)
+      .send({ content: 'Hello @u2', mentions: [2] })
+      .expect(201);
 
-      await request(app)
-        .post('/api/tasks/1/comments')
-        .set('Authorization', `Bearer ${token}`)
-        .send({ content: 'Test comment' })
-        .expect(201);
-
-      expect(activityCreated).toBe(true);
-    });
-
-    it('should create notifications for all mentioned users', async () => {
-      const mentionedUsers = [
-        { id: 2, username: 'user2' },
-        { id: 3, username: 'user3' },
-        { id: 4, username: 'user4' }
-      ];
-
-      prisma.task.findUnique.mockResolvedValueOnce(mockTask);
-      
-      const notificationRecipients = [];
-      
-      // Mock transaction
-      prisma.$transaction.mockImplementation(async (callback) => {
-        const tx = {
-          comment: {
-            create: jest.fn().mockResolvedValue({
-              id: 1,
-              taskId: 1,
-              userId: 1,
-              content: 'Test comment',
-              mentions: JSON.stringify([2, 3, 4]),
-              user: { id: 1, username: 'testuser', fullName: 'Test User', email: 'test@example.com' }
-            })
-          },
-          activity: {
-            create: jest.fn().mockResolvedValue({})
-          },
-          user: {
-            findMany: jest.fn().mockResolvedValue(mentionedUsers)
-          },
-          notification: {
-            create: jest.fn().mockImplementation((data) => {
-              notificationRecipients.push(data.data.userId);
-              expect(data.data.type).toBe('mention');
-              expect(data.data.taskId).toBe(1);
-              expect(data.data.message).toContain('mentioned you');
-              return Promise.resolve({});
-            })
-          }
-        };
-        return await callback(tx);
-      });
-
-      await request(app)
-        .post('/api/tasks/1/comments')
-        .set('Authorization', `Bearer ${token}`)
-        .send({ 
-          content: 'Test comment',
-          mentions: [2, 3, 4]
-        })
-        .expect(201);
-
-      expect(notificationRecipients).toHaveLength(3);
-      expect(notificationRecipients).toContain(2);
-      expect(notificationRecipients).toContain(3);
-      expect(notificationRecipients).toContain(4);
-    });
+    expect(mockAddComment).toHaveBeenCalledWith(
+      1,
+      'Hello @u2',
+      [2],
+      expect.objectContaining({ id: 1 })
+    );
+    expect(res.body.id).toBe(88);
   });
 
-  describe('Unit Tests - Error Handling', () => {
-    it('should handle database errors gracefully', async () => {
-      prisma.task.findUnique.mockRejectedValueOnce(new Error('Database connection failed'));
+  it('should return 404 when service throws not found error', async () => {
+    mockAddComment.mockRejectedValueOnce(new Error('Task not found'));
 
-      const response = await request(app)
-        .post('/api/tasks/1/comments')
-        .set('Authorization', `Bearer ${token}`)
-        .send({ content: 'Test comment' })
-        .expect(500);
+    const res = await request(app)
+      .post('/api/tasks/1/comments')
+      .set('Authorization', `Bearer ${authToken}`)
+      .send({ content: 'Test comment' })
+      .expect(404);
 
-      expect(response.body).toHaveProperty('error');
-    });
+    expect(res.body).toEqual({ error: 'Task not found' });
+  });
 
-    it('should rollback transaction if activity creation fails', async () => {
-      const mockTask = {
-        id: 1,
-        title: 'Test Task',
-        assignee: { id: 1, username: 'testuser' }
-      };
+  it('should return 500 when service throws unexpected error', async () => {
+    mockAddComment.mockRejectedValueOnce(new Error('Database connection failed'));
 
-      prisma.task.findUnique.mockResolvedValueOnce(mockTask);
-      
-      // Mock transaction that fails on activity creation
-      prisma.$transaction.mockRejectedValueOnce(new Error('Activity creation failed'));
+    const res = await request(app)
+      .post('/api/tasks/1/comments')
+      .set('Authorization', `Bearer ${authToken}`)
+      .send({ content: 'Test comment' })
+      .expect(500);
 
-      const response = await request(app)
-        .post('/api/tasks/1/comments')
-        .set('Authorization', `Bearer ${token}`)
-        .send({ content: 'Test comment' })
-        .expect(500);
-
-      expect(response.body).toHaveProperty('error');
-    });
+    expect(res.body).toEqual({ error: 'Database connection failed' });
   });
 });

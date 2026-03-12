@@ -1,4 +1,6 @@
 import prisma from '../lib/prisma.js';
+import logger from '../lib/logger.js';
+import { sseManager } from './sseManager.js';
 
 class ReminderScheduler {
   constructor() {
@@ -9,12 +11,12 @@ class ReminderScheduler {
   }
 
   start() {
-    console.log('🔔 Reminder scheduler started');
+    logger.info('Reminder scheduler started');
     this.check();
     this.interval = setInterval(() => this.check(), this.checkIntervalMs);
 
     // Recurring task processor
-    console.log('🔁 Recurring task scheduler started');
+    logger.info('Recurring task scheduler started');
     this.processRecurring();
     this.recurringInterval = setInterval(() => this.processRecurring(), this.recurringIntervalMs);
   }
@@ -23,12 +25,12 @@ class ReminderScheduler {
     if (this.interval) {
       clearInterval(this.interval);
       this.interval = null;
-      console.log('🔔 Reminder scheduler stopped');
+      logger.info('Reminder scheduler stopped');
     }
     if (this.recurringInterval) {
       clearInterval(this.recurringInterval);
       this.recurringInterval = null;
-      console.log('🔁 Recurring task scheduler stopped');
+      logger.info('Recurring task scheduler stopped');
     }
   }
 
@@ -64,7 +66,7 @@ class ReminderScheduler {
         this.broadcastReminder(reminder);
       }
     } catch (error) {
-      console.error('Reminder check error:', error);
+      logger.error('Reminder check error', { error: error.message, stack: error.stack });
     }
   }
 
@@ -86,7 +88,8 @@ class ReminderScheduler {
             priority: recurring.priority,
             category: recurring.category,
             dueDate: recurring.nextDue,
-            assigneeId: recurring.assigneeId
+            assigneeId: recurring.assigneeId,
+            source: 'recurring'
           }
         });
 
@@ -102,10 +105,10 @@ class ReminderScheduler {
           data: { lastCreated: now, nextDue }
         });
 
-        console.log(`🔁 Recurring task created: "${recurring.title}"`);
+        logger.info('Recurring task created', { title: recurring.title });
       }
     } catch (error) {
-      console.error('Recurring task process error:', error);
+      logger.error('Recurring task process error', { error: error.message, stack: error.stack });
     }
   }
 
@@ -143,43 +146,17 @@ class ReminderScheduler {
     return next;
   }
 
-  // SSE clients
-  clients = new Map();
-
-  addClient(userId, res) {
-    if (!this.clients.has(userId)) {
-      this.clients.set(userId, new Set());
-    }
-    this.clients.get(userId).add(res);
-
-    res.on('close', () => {
-      this.clients.get(userId)?.delete(res);
-    });
-  }
-
-  removeClient(userId) {
-    this.clients.delete(userId);
-  }
-
   broadcastReminder(reminder) {
     const userId = reminder.task.assigneeId;
-    const clients = this.clients.get(userId);
-
-    if (clients) {
-      const data = JSON.stringify({
-        type: 'reminder',
-        id: reminder.id,
-        taskId: reminder.task.id,
-        taskTitle: reminder.task.title,
-        priority: reminder.task.priority,
-        message: reminder.message || `"${reminder.task.title}" görevi için hatırlatma!`,
-        timestamp: new Date().toISOString()
-      });
-
-      clients.forEach(client => {
-        client.write(`data: ${data}\n\n`);
-      });
-    }
+    sseManager.broadcast(userId, {
+      type: 'reminder',
+      id: reminder.id,
+      taskId: reminder.task.id,
+      taskTitle: reminder.task.title,
+      priority: reminder.task.priority,
+      message: reminder.message || `"${reminder.task.title}" görevi için hatırlatma!`,
+      timestamp: new Date().toISOString()
+    });
   }
 
   async getUpcoming(userId, minutes = 60) {

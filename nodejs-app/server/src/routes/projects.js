@@ -1,4 +1,8 @@
 import { Router } from 'express';
+import multer from 'multer';
+import path from 'path';
+import fs from 'fs';
+import { fileURLToPath } from 'url';
 import prisma from '../lib/prisma.js';
 import { authenticate } from '../middleware/auth.js';
 import { zodValidate } from '../middleware/zodValidation.js';
@@ -10,6 +14,37 @@ import {
 } from '../middleware/zodSchemas.js';
 
 const router = Router();
+
+// Upload directory for project files
+const __filename2 = fileURLToPath(import.meta.url);
+const __dirname2 = path.dirname(__filename2);
+const projectUploadDir = path.resolve(__dirname2, '../../uploads/projects');
+if (!fs.existsSync(projectUploadDir)) {
+  fs.mkdirSync(projectUploadDir, { recursive: true });
+}
+
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => cb(null, projectUploadDir),
+  filename: (req, file, cb) => {
+    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
+    cb(null, uniqueSuffix + path.extname(file.originalname));
+  }
+});
+
+const upload = multer({
+  storage,
+  limits: { fileSize: 25 * 1024 * 1024 }, // 25MB for project files
+  fileFilter: (req, file, cb) => {
+    cb(null, true); // Allow all file types for projects
+  }
+});
+
+// Helper: log project activity
+async function logProjectActivity(projectId, userId, action, details) {
+  return prisma.projectActivity.create({
+    data: { projectId, userId, action, details }
+  });
+}
 
 /**
  * @swagger
@@ -212,6 +247,8 @@ router.post('/', authenticate, zodValidate(createProjectSchema), async (req, res
       }
     });
 
+    await logProjectActivity(project.id, req.user.id, 'created', `Proje "${name}" oluşturuldu`);
+
     res.status(201).json(project);
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -286,6 +323,8 @@ router.put('/:id', authenticate, zodValidate(updateProjectSchema), async (req, r
       }
     });
 
+    await logProjectActivity(project.id, req.user.id, 'updated', `Proje güncellendi`);
+
     res.json(project);
   } catch (error) {
     if (error.code === 'P2025') {
@@ -326,15 +365,26 @@ router.put('/:id', authenticate, zodValidate(updateProjectSchema), async (req, r
 // Delete project
 router.delete('/:id', authenticate, async (req, res) => {
   try {
+    const projectId = parseInt(req.params.id);
+    const project = await prisma.project.findUnique({ where: { id: projectId } });
+    if (!project) return res.status(404).json({ error: 'Proje bulunamadı' });
+
+    // Delete project attachment files from disk
+    const attachments = await prisma.projectAttachment.findMany({ where: { projectId } });
+    for (const att of attachments) {
+      const filePath = path.join(projectUploadDir, att.filePath);
+      if (fs.existsSync(filePath)) {
+        try { fs.unlinkSync(filePath); } catch { /* no-op */ }
+      }
+    }
+
     // Remove project reference from tasks first
     await prisma.task.updateMany({
-      where: { projectId: parseInt(req.params.id) },
+      where: { projectId },
       data: { projectId: null }
     });
 
-    await prisma.project.delete({
-      where: { id: parseInt(req.params.id) }
-    });
+    await prisma.project.delete({ where: { id: projectId } });
 
     res.json({ success: true });
   } catch (error) {
@@ -349,10 +399,11 @@ router.delete('/:id', authenticate, async (req, res) => {
 router.post('/:id/members', authenticate, zodValidate(projectMemberSchema), async (req, res) => {
   try {
     const { userId, role } = req.body;
+    const projectId = parseInt(req.params.id);
 
     const member = await prisma.projectMember.create({
       data: {
-        projectId: parseInt(req.params.id),
+        projectId,
         userId: parseInt(userId),
         role: role || 'member'
       },
@@ -360,6 +411,9 @@ router.post('/:id/members', authenticate, zodValidate(projectMemberSchema), asyn
         user: { select: { id: true, username: true, fullName: true, email: true } }
       }
     });
+
+    await logProjectActivity(projectId, req.user.id, 'member_added',
+      `${member.user.fullName || member.user.username} projeye eklendi`);
 
     res.status(201).json(member);
   } catch (error) {
@@ -373,14 +427,22 @@ router.post('/:id/members', authenticate, zodValidate(projectMemberSchema), asyn
 // Remove member from project
 router.delete('/:id/members/:userId', authenticate, async (req, res) => {
   try {
-    await prisma.projectMember.delete({
-      where: {
-        projectId_userId: {
-          projectId: parseInt(req.params.id),
-          userId: parseInt(req.params.userId)
-        }
-      }
+    const projectId = parseInt(req.params.id);
+    const targetUserId = parseInt(req.params.userId);
+
+    const member = await prisma.projectMember.findUnique({
+      where: { projectId_userId: { projectId, userId: targetUserId } },
+      include: { user: { select: { fullName: true, username: true } } }
     });
+
+    await prisma.projectMember.delete({
+      where: { projectId_userId: { projectId, userId: targetUserId } }
+    });
+
+    if (member) {
+      await logProjectActivity(projectId, req.user.id, 'member_removed',
+        `${member.user.fullName || member.user.username} projeden çıkarıldı`);
+    }
 
     res.json({ success: true });
   } catch (error) {
@@ -395,11 +457,14 @@ router.delete('/:id/members/:userId', authenticate, async (req, res) => {
 router.post('/:id/tasks', authenticate, zodValidate(projectTaskSchema), async (req, res) => {
   try {
     const { taskId } = req.body;
+    const projectId = parseInt(req.params.id);
 
     const task = await prisma.task.update({
       where: { id: parseInt(taskId) },
-      data: { projectId: parseInt(req.params.id) }
+      data: { projectId }
     });
+
+    await logProjectActivity(projectId, req.user.id, 'task_added', `"${task.title}" görevi projeye eklendi`);
 
     res.json(task);
   } catch (error) {
@@ -410,12 +475,174 @@ router.post('/:id/tasks', authenticate, zodValidate(projectTaskSchema), async (r
 // Remove task from project
 router.delete('/:id/tasks/:taskId', authenticate, async (req, res) => {
   try {
+    const projectId = parseInt(req.params.id);
     const task = await prisma.task.update({
       where: { id: parseInt(req.params.taskId) },
       data: { projectId: null }
     });
 
+    await logProjectActivity(projectId, req.user.id, 'task_removed', `"${task.title}" görevi projeden çıkarıldı`);
+
     res.json(task);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// ── Project File Attachments ─────────────────────────────────
+
+// Get project attachments
+router.get('/:id/attachments', authenticate, async (req, res) => {
+  try {
+    const attachments = await prisma.projectAttachment.findMany({
+      where: { projectId: parseInt(req.params.id) },
+      include: {
+        uploadedBy: { select: { id: true, username: true, fullName: true } }
+      },
+      orderBy: { uploadedAt: 'desc' }
+    });
+    res.json(attachments);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Upload project attachment
+router.post('/:id/attachments', authenticate, (req, res, next) => {
+  upload.single('file')(req, res, (err) => {
+    if (err) return res.status(400).json({ error: err.message });
+    next();
+  });
+}, async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ error: 'Dosya gerekli' });
+    }
+
+    const projectId = parseInt(req.params.id);
+
+    const attachment = await prisma.projectAttachment.create({
+      data: {
+        projectId,
+        filename: req.file.originalname,
+        filePath: req.file.filename,
+        fileSize: req.file.size,
+        fileType: req.file.mimetype,
+        uploadedById: req.user.id,
+        description: req.body.description || ''
+      },
+      include: {
+        uploadedBy: { select: { id: true, username: true, fullName: true } }
+      }
+    });
+
+    await logProjectActivity(projectId, req.user.id, 'file_uploaded',
+      `"${req.file.originalname}" dosyası yüklendi`);
+
+    res.status(201).json(attachment);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Download project attachment
+router.get('/attachments/download/:attachId', authenticate, async (req, res) => {
+  try {
+    const attachment = await prisma.projectAttachment.findUnique({
+      where: { id: parseInt(req.params.attachId) }
+    });
+
+    if (!attachment) {
+      return res.status(404).json({ error: 'Dosya bulunamadı' });
+    }
+
+    const filePath = path.join(projectUploadDir, attachment.filePath);
+
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).json({ error: 'Dosya bulunamadı' });
+    }
+
+    // Safe Content-Disposition header
+    const asciiName = attachment.filename.replace(/[^\x20-\x7E]/g, '_').replace(/"/g, '');
+    const encodedName = encodeURIComponent(attachment.filename.replace(/"/g, '')).replace(/'/g, '%27');
+    res.setHeader('Content-Disposition', `attachment; filename="${asciiName}"; filename*=UTF-8''${encodedName}`);
+
+    res.download(filePath, attachment.filename);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Delete project attachment
+router.delete('/:id/attachments/:attachId', authenticate, async (req, res) => {
+  try {
+    const projectId = parseInt(req.params.id);
+    const attachment = await prisma.projectAttachment.findUnique({
+      where: { id: parseInt(req.params.attachId) }
+    });
+
+    if (!attachment) {
+      return res.status(404).json({ error: 'Dosya bulunamadı' });
+    }
+
+    // Delete file from disk
+    const filePath = path.join(projectUploadDir, attachment.filePath);
+    if (fs.existsSync(filePath)) {
+      try { fs.unlinkSync(filePath); } catch { /* no-op */ }
+    }
+
+    await prisma.projectAttachment.delete({ where: { id: attachment.id } });
+
+    await logProjectActivity(projectId, req.user.id, 'file_deleted',
+      `"${attachment.filename}" dosyası silindi`);
+
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// ── Project Activity Log ─────────────────────────────────────
+
+// Get project activity log
+router.get('/:id/activities', authenticate, async (req, res) => {
+  try {
+    const limit = parseInt(req.query.limit) || 50;
+    const activities = await prisma.projectActivity.findMany({
+      where: { projectId: parseInt(req.params.id) },
+      include: {
+        user: { select: { id: true, username: true, fullName: true } }
+      },
+      orderBy: { createdAt: 'desc' },
+      take: limit
+    });
+    res.json(activities);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Post manual activity note
+router.post('/:id/activities', authenticate, async (req, res) => {
+  try {
+    const { details } = req.body;
+    if (!details?.trim()) {
+      return res.status(400).json({ error: 'Açıklama gerekli' });
+    }
+
+    const activity = await prisma.projectActivity.create({
+      data: {
+        projectId: parseInt(req.params.id),
+        userId: req.user.id,
+        action: 'note',
+        details: details.trim()
+      },
+      include: {
+        user: { select: { id: true, username: true, fullName: true } }
+      }
+    });
+
+    res.status(201).json(activity);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }

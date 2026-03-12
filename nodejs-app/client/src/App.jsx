@@ -24,9 +24,15 @@ const Login = lazy(() => import('./pages/Login'));
 const Settings = lazy(() => import('./pages/Settings'));
 const Users = lazy(() => import('./pages/Users'));
 const Projects = lazy(() => import('./pages/Projects'));
+const ProjectDetail = lazy(() => import('./pages/ProjectDetail'));
 const Achievements = lazy(() => import('./pages/Achievements'));
 const GoogleChat = lazy(() => import('./pages/GoogleChat'));
 const GoogleMail = lazy(() => import('./pages/GoogleMail'));
+const UserNotes = lazy(() => import('./pages/UserNotes'));
+const Boards = lazy(() => import('./pages/Boards'));
+const BoardDetail = lazy(() => import('./pages/BoardDetail'));
+const SharedBoard = lazy(() => import('./pages/SharedBoard'));
+const Profile = lazy(() => import('./pages/Profile'));
 
 nprogress.configure({ showSpinner: false, speed: 350, minimum: 0.08 });
 
@@ -85,6 +91,14 @@ function PrivateRoute({ children }) {
   return isAuthenticated ? children : <Navigate to="/login" />;
 }
 
+function RoleRoute({ children, roles }) {
+  const { user, isAuthenticated, loading } = useAuthStore();
+  if (loading) return <FullPageLoader />;
+  if (!isAuthenticated) return <Navigate to="/login" />;
+  if (roles && !roles.includes(user?.role)) return <Navigate to="/" />;
+  return children;
+}
+
 export default function App() {
   const { checkAuth } = useAuthStore();
 
@@ -106,6 +120,14 @@ export default function App() {
           />
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/reset-password" element={<ResetPassword />} />
+          <Route
+            path="/shared/:token"
+            element={
+              <Suspense fallback={<FullPageLoader />}>
+                <SharedBoard />
+              </Suspense>
+            }
+          />
 
           <Route path="/" element={<PrivateRoute><Layout /></PrivateRoute>}>
             <Route index element={<RouteContent><Dashboard /></RouteContent>} />
@@ -114,17 +136,22 @@ export default function App() {
             <Route path="kanban" element={<RouteContent><KanbanBoard /></RouteContent>} />
             <Route path="calendar" element={<RouteContent><Calendar /></RouteContent>} />
             <Route path="gantt" element={<RouteContent><Gantt /></RouteContent>} />
-            <Route path="reports" element={<RouteContent><Reports /></RouteContent>} />
-            <Route path="templates" element={<RouteContent><Templates /></RouteContent>} />
-            <Route path="recurring" element={<RouteContent><Recurring /></RouteContent>} />
+            <Route path="reports" element={<RoleRoute roles={['admin','manager']}><RouteContent><Reports /></RouteContent></RoleRoute>} />
+            <Route path="templates" element={<RoleRoute roles={['admin','manager']}><RouteContent><Templates /></RouteContent></RoleRoute>} />
+            <Route path="recurring" element={<RoleRoute roles={['admin','manager']}><RouteContent><Recurring /></RouteContent></RoleRoute>} />
             <Route path="dashboards" element={<RouteContent><Dashboards /></RouteContent>} />
-            <Route path="dashboard-manager" element={<RouteContent><DashboardManager /></RouteContent>} />
-            <Route path="settings" element={<RouteContent><Settings /></RouteContent>} />
-            <Route path="users" element={<RouteContent><Users /></RouteContent>} />
+            <Route path="dashboard-manager" element={<RoleRoute roles={['admin','manager']}><RouteContent><DashboardManager /></RouteContent></RoleRoute>} />
+            <Route path="settings" element={<RoleRoute roles={['admin']}><RouteContent><Settings /></RouteContent></RoleRoute>} />
+            <Route path="users" element={<RoleRoute roles={['admin']}><RouteContent><Users /></RouteContent></RoleRoute>} />
+            <Route path="profile" element={<RouteContent><Profile /></RouteContent>} />
             <Route path="projects" element={<RouteContent><Projects /></RouteContent>} />
+            <Route path="projects/:id" element={<RouteContent><ProjectDetail /></RouteContent>} />
             <Route path="achievements" element={<RouteContent><Achievements /></RouteContent>} />
             <Route path="google-chat" element={<RouteContent><GoogleChat /></RouteContent>} />
             <Route path="google-mail" element={<RouteContent><GoogleMail /></RouteContent>} />
+            <Route path="notes" element={<RouteContent><UserNotes /></RouteContent>} />
+            <Route path="boards" element={<RouteContent><Boards /></RouteContent>} />
+            <Route path="boards/:id" element={<RouteContent><BoardDetail /></RouteContent>} />
             <Route path="*" element={<NotFound />} />
           </Route>
 

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTaskStore } from '../store/taskStore';
 import { useFilterStore } from '../store/filterStore';
-import { Plus, Search, Calendar, Tag, CheckCircle2, Circle, Clock, Trash2, CheckSquare, Square, MoreHorizontal, X, Filter as FilterIcon, Mail, MessageSquare, FileText, LayoutTemplate } from 'lucide-react';
+import { Plus, Search, Calendar, Tag, CheckCircle2, Circle, Clock, Trash2, CheckSquare, Square, MoreHorizontal, X, Filter as FilterIcon, Mail, MessageSquare, FileText, LayoutTemplate, EyeOff, Eye } from 'lucide-react';
 import TaskModal from '../components/TaskModal';
 import FilterBuilder from '../components/FilterBuilder';
 import SavedFilters from '../components/SavedFilters';
@@ -28,7 +28,7 @@ const SOURCE_CONFIG = {
 };
 
 export default function Tasks() {
-  const { tasks, loading, fetchTasks, filters, setFilters, deleteTask } = useTaskStore();
+  const { tasks, loading, error, fetchTasks, filters, setFilters, deleteTask } = useTaskStore();
   const safeTasks = Array.isArray(tasks) ? tasks : [];
   const { savedFilters, fetchSavedFilters, saveFilterSet, deleteFilterSet, applyFilters } = useFilterStore();
   const [showModal, setShowModal] = useState(false);
@@ -40,6 +40,8 @@ export default function Tasks() {
   const [selectedTag, setSelectedTag] = useState('');
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [filteredTasksFromAdvanced, setFilteredTasksFromAdvanced] = useState(null);
+  const [users, setUsers] = useState([]);
+  const [showHidden, setShowHidden] = useState(false);
 
   useEffect(() => {
     if (!filteredTasksFromAdvanced) {
@@ -48,6 +50,10 @@ export default function Tasks() {
     fetchTags();
     fetchSavedFilters();
   }, [filters]);
+
+  useEffect(() => {
+    api.get('/auth/users').then(res => setUsers(res.data || [])).catch(() => {});
+  }, []);
 
   const fetchTags = async () => {
     try {
@@ -87,18 +93,26 @@ export default function Tasks() {
   };
 
   const toggleSelectAll = () => {
-    if (selectedTasks.size === filteredTasks.length) {
+    // Only select non-completed tasks to prevent accidental deletion
+    const selectableTasks = filteredTasks.filter(t => t.status !== 'completed');
+    if (selectedTasks.size === selectableTasks.length && selectableTasks.length > 0) {
       setSelectedTasks(new Set());
     } else {
-      setSelectedTasks(new Set(filteredTasks.map(t => t.id)));
+      setSelectedTasks(new Set(selectableTasks.map(t => t.id)));
     }
   };
 
-  // Filter by tag
+  // Filter by tag, then sort: non-completed first, completed last
   const displayTasks = filteredTasksFromAdvanced || safeTasks;
-  const filteredTasks = selectedTag
+  const tagFiltered = selectedTag
     ? displayTasks.filter(t => t.taskTags?.some(tt => tt.tag.id === parseInt(selectedTag)))
     : displayTasks;
+  const filteredTasks = [...tagFiltered].sort((a, b) => {
+    const aCompleted = a.status === 'completed' ? 1 : 0;
+    const bCompleted = b.status === 'completed' ? 1 : 0;
+    if (aCompleted !== bCompleted) return aCompleted - bCompleted;
+    return 0; // preserve original order within same group
+  });
 
   const clearSelection = () => {
     setSelectedTasks(new Set());
@@ -214,8 +228,19 @@ export default function Tasks() {
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold text-gray-800 dark:text-white">Görevler</h1>
         <div className="flex gap-2">
-          <button 
-            onClick={() => setShowAdvancedFilters(!showAdvancedFilters)} 
+          <button
+            onClick={() => {
+              const next = !showHidden;
+              setShowHidden(next);
+              setFilters({ ...filters, showHidden: next ? 'true' : '' });
+            }}
+            className={`btn-secondary flex items-center gap-2 ${showHidden ? 'ring-2 ring-purple-500' : ''}`}
+          >
+            {showHidden ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+            {showHidden ? 'Gizliler Açık' : 'Gizliler'}
+          </button>
+          <button
+            onClick={() => setShowAdvancedFilters(!showAdvancedFilters)}
             className="btn-secondary flex items-center gap-2"
           >
             <FilterIcon className="w-4 h-4" />
@@ -315,6 +340,7 @@ export default function Tasks() {
                 <option key={tag.id} value={tag.id}>{tag.name}</option>
               ))}
             </select>
+          )}
           <select
             className="input w-auto"
             value={filters.source || ''}
@@ -326,6 +352,17 @@ export default function Tasks() {
             <option value="chat">Chat</option>
             <option value="template">Şablon</option>
           </select>
+          {users.length > 0 && (
+            <select
+              className="input w-auto"
+              value={filters.assigneeId || ''}
+              onChange={(e) => setFilters({ ...filters, assigneeId: e.target.value })}
+            >
+              <option value="">Tüm Kişiler</option>
+              {users.map(u => (
+                <option key={u.id} value={u.id}>{u.fullName || u.username}</option>
+              ))}
+            </select>
           )}
         </div>
         {selectedTag && (
@@ -405,7 +442,15 @@ export default function Tasks() {
       {/* Task List */}
       {loading ? (
         <div className="text-center py-12 text-gray-500 dark:text-gray-400">Yükleniyor...</div>
-      ) : safeTasks.length === 0 ? (
+      ) : error ? (
+        <div className="text-center py-12">
+          <p className="text-red-500 dark:text-red-400 mb-3">Görevler yüklenirken hata oluştu</p>
+          <p className="text-sm text-gray-400 dark:text-gray-500 mb-4">{error}</p>
+          <button onClick={() => fetchTasks()} className="btn-primary text-sm px-4 py-2">
+            Tekrar Dene
+          </button>
+        </div>
+      ) : filteredTasks.length === 0 ? (
         <div className="text-center py-12 text-gray-500 dark:text-gray-400">Görev bulunamadı</div>
       ) : (
         <div className="space-y-3">
@@ -455,6 +500,16 @@ export default function Tasks() {
                             <span className="flex items-center gap-1">
                               <Tag className="w-4 h-4" />
                               {task.category}
+                            </span>
+                          )}
+                          {task.assignee && (
+                            <span className="flex items-center gap-1" title={task.assignee.email}>
+                              <div className="w-5 h-5 rounded-full bg-blue-500 flex items-center justify-center text-white text-xs font-medium">
+                                {(task.assignee.fullName || task.assignee.username)?.[0]?.toUpperCase() || '?'}
+                              </div>
+                              <span className="text-xs text-gray-600 dark:text-gray-400">
+                                {task.assignee.fullName || task.assignee.username}
+                              </span>
                             </span>
                           )}
                           {task._count?.notes > 0 && (
@@ -510,6 +565,18 @@ export default function Tasks() {
                   </div>
                   <div className="flex gap-2">
                     <button onClick={() => handleEdit(task)} className="text-gray-400 hover:text-blue-600">Düzenle</button>
+                    <button
+                      onClick={async () => {
+                        try {
+                          await api.patch(`/tasks/${task.id}/toggle-hidden`);
+                          fetchTasks();
+                        } catch { }
+                      }}
+                      className="text-gray-400 hover:text-purple-600"
+                      title={task.isHidden ? 'Göster (Admin)' : task.isHiddenByMe ? 'Göster' : 'Gizle'}
+                    >
+                      {(task.isHidden || task.isHiddenByMe) ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                    </button>
                     <button onClick={() => handleDelete(task.id)} className="text-gray-400 hover:text-red-600">Sil</button>
                   </div>
                 </div>

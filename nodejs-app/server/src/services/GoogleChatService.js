@@ -1,5 +1,6 @@
 import { google } from 'googleapis';
 import prisma from '../lib/prisma.js';
+import logger from '../lib/logger.js';
 
 // ── JSON helpers ─────────────────────────────────────────────
 export function parseJsonArray(value) {
@@ -14,6 +15,59 @@ export function parseJsonArray(value) {
 }
 
 // ── Storage converters ───────────────────────────────────────
+
+// Helper: derive extension from content type
+function extensionFromContentType(contentType) {
+  if (!contentType || typeof contentType !== 'string') return '';
+  const map = {
+    'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp',
+    'image/bmp': '.bmp', 'image/svg+xml': '.svg',
+    'application/pdf': '.pdf',
+    'application/msword': '.doc',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
+    'application/vnd.ms-excel': '.xls',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx',
+    'application/vnd.ms-powerpoint': '.ppt',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation': '.pptx',
+    'text/plain': '.txt', 'text/csv': '.csv', 'text/html': '.html',
+    'application/zip': '.zip', 'application/x-rar-compressed': '.rar',
+    'application/json': '.json', 'application/xml': '.xml',
+    'video/mp4': '.mp4', 'audio/mpeg': '.mp3',
+  };
+  const lower = contentType.toLowerCase().split(';')[0].trim();
+  return map[lower] || '';
+}
+
+// Helper: derive a usable filename from attachment metadata
+function deriveAttachmentFilename(att) {
+  // 1. contentName is the best source (original filename)
+  if (att.contentName && typeof att.contentName === 'string' && att.contentName.trim()) {
+    return att.contentName.trim();
+  }
+
+  // 2. Try to extract filename from downloadUri
+  if (att.downloadUri && typeof att.downloadUri === 'string') {
+    try {
+      const urlObj = new URL(att.downloadUri);
+      const pathParts = urlObj.pathname.split('/').filter(Boolean);
+      const lastPart = pathParts[pathParts.length - 1];
+      if (lastPart && lastPart.includes('.') && !lastPart.startsWith('attachment')) {
+        return decodeURIComponent(lastPart);
+      }
+    } catch {
+      // not a valid URL, skip
+    }
+  }
+
+  // 3. Generate from contentType
+  const ext = extensionFromContentType(att.contentType);
+  if (ext) {
+    return `dosya${ext}`;
+  }
+
+  return 'dosya';
+}
+
 export function toReactionStorage(emojiReactionSummaries) {
   if (!Array.isArray(emojiReactionSummaries) || emojiReactionSummaries.length === 0) {
     return null;
@@ -38,7 +92,7 @@ export function toAttachmentStorage(attachments) {
   }
 
   const mapped = attachments.map(att => ({
-    name: att.contentName,
+    name: deriveAttachmentFilename(att),
     resourceName: att.name,
     contentType: att.contentType,
     downloadUrl: att.downloadUri,
@@ -139,6 +193,21 @@ export function getAuthenticatedClient(credentials) {
 // ── Sender name resolution ───────────────────────────────────
 const userNameCache = new Map();
 
+// Cache for current user's Google User ID (reliable self-detection across domains)
+let _cachedMyGoogleUserId = null;
+
+export async function getMyGoogleUserId(oauth2Client) {
+  if (_cachedMyGoogleUserId) return _cachedMyGoogleUserId;
+  try {
+    const oauth2Service = google.oauth2({ version: 'v2', auth: oauth2Client });
+    const userInfo = await oauth2Service.userinfo.get();
+    _cachedMyGoogleUserId = userInfo.data.id || null;
+    return _cachedMyGoogleUserId;
+  } catch {
+    return null;
+  }
+}
+
 export async function resolveSenderInfo(oauth2Client, senderResourceName) {
   if (!senderResourceName) return { displayName: 'Bilinmeyen Kullanıcı', email: null };
 
@@ -147,7 +216,7 @@ export async function resolveSenderInfo(oauth2Client, senderResourceName) {
   }
 
   const userId = senderResourceName.replace('users/', '');
-  console.log(`[ResolveSender] Trying to resolve: ${senderResourceName}`);
+  logger.debug(`[ResolveSender] Trying to resolve: ${senderResourceName}`);
 
   // 1. People API people.get
   try {
@@ -159,7 +228,7 @@ export async function resolveSenderInfo(oauth2Client, senderResourceName) {
 
     const displayName = res.data.names?.[0]?.displayName || null;
     const email = res.data.emailAddresses?.[0]?.value || null;
-    console.log(`[ResolveSender] People API success for ${userId}: name=${displayName}, email=${email}`);
+    logger.debug(`[ResolveSender] People API success for ${userId}`, { displayName, email });
     if (displayName || email) {
       const result = {
         displayName: displayName || email || 'Bilinmeyen Kullanıcı',
@@ -169,7 +238,7 @@ export async function resolveSenderInfo(oauth2Client, senderResourceName) {
       return result;
     }
   } catch (err) {
-    console.log(`[ResolveSender] People API failed for ${userId}: ${err.message?.substring(0, 120)}`);
+    logger.debug(`[ResolveSender] People API failed for ${userId}`, { error: err.message?.substring(0, 120) });
   }
 
   // 2. People API listDirectoryPeople
@@ -182,7 +251,7 @@ export async function resolveSenderInfo(oauth2Client, senderResourceName) {
     });
 
     const directoryPeople = res.data.people || [];
-    console.log(`[ResolveSender] Directory API returned ${directoryPeople.length} people`);
+    logger.debug(`[ResolveSender] Directory API returned ${directoryPeople.length} people`);
     for (const person of directoryPeople) {
       const personResourceName = person.resourceName || '';
       const personId = personResourceName.replace('people/', '');
@@ -200,13 +269,13 @@ export async function resolveSenderInfo(oauth2Client, senderResourceName) {
     }
 
     if (userNameCache.has(senderResourceName)) {
-      console.log(`[ResolveSender] Found ${userId} in directory cache!`);
+      logger.debug(`[ResolveSender] Found ${userId} in directory cache`);
       return userNameCache.get(senderResourceName);
     } else {
-      console.log(`[ResolveSender] User ${userId} NOT found in directory cache`);
+      logger.debug(`[ResolveSender] User ${userId} NOT found in directory cache`);
     }
   } catch (err) {
-    console.log(`[ResolveSender] Directory API failed: ${err.message?.substring(0, 120)}`);
+    logger.debug(`[ResolveSender] Directory API failed`, { error: err.message?.substring(0, 120) });
   }
 
   // 3. Admin Directory API
@@ -215,7 +284,7 @@ export async function resolveSenderInfo(oauth2Client, senderResourceName) {
     const res = await admin.users.get({ userKey: userId });
     const displayName = res.data.name?.fullName || null;
     const email = res.data.primaryEmail || null;
-    console.log(`[ResolveSender] Admin API success for ${userId}: name=${displayName}, email=${email}`);
+    logger.debug(`[ResolveSender] Admin API success for ${userId}`, { displayName, email });
     if (displayName || email) {
       const result = {
         displayName: displayName || email || 'Bilinmeyen Kullanıcı',
@@ -225,11 +294,11 @@ export async function resolveSenderInfo(oauth2Client, senderResourceName) {
       return result;
     }
   } catch (err) {
-    console.log(`[ResolveSender] Admin API failed for ${userId}: ${err.message?.substring(0, 120)}`);
+    logger.debug(`[ResolveSender] Admin API failed for ${userId}`, { error: err.message?.substring(0, 120) });
   }
 
   // Final fallback
-  console.log(`[ResolveSender] ALL methods failed for ${userId}, using fallback`);
+  logger.debug(`[ResolveSender] ALL methods failed for ${userId}, using fallback`);
   const fallback = { displayName: 'Bilinmeyen Kullanıcı', email: null };
   userNameCache.set(senderResourceName, fallback);
   return fallback;
@@ -314,7 +383,7 @@ export async function resolveMessageSender(oauth2Client, message) {
 }
 
 // ── Space display name resolution ────────────────────────────
-export async function resolveDmSpaceDisplayName({ chat, oauth2Client, spaceName, currentUserEmail }) {
+export async function resolveDmSpaceDisplayName({ chat, oauth2Client, spaceName, currentUserEmail, currentUserGoogleId }) {
   try {
     const membershipResponse = await chat.spaces.members.list({
       parent: spaceName,
@@ -324,11 +393,20 @@ export async function resolveDmSpaceDisplayName({ chat, oauth2Client, spaceName,
     const memberships = membershipResponse?.data?.memberships || [];
     const normalizedCurrentUserEmail = (currentUserEmail || '').toLowerCase();
 
+    // Get current user's Google User ID for reliable self-detection (cross-domain)
+    const myGoogleUserId = currentUserGoogleId || await getMyGoogleUserId(oauth2Client);
+
     for (const membership of memberships) {
       const member = membership?.member || {};
       const memberResourceName = member?.name || null;
 
       if (!memberResourceName || memberResourceName === 'users/me') {
+        continue;
+      }
+
+      // Skip self by Google User ID (works for cross-domain/external contacts)
+      const memberUserId = memberResourceName.replace('users/', '');
+      if (myGoogleUserId && memberUserId === myGoogleUserId) {
         continue;
       }
 
@@ -356,8 +434,11 @@ export async function resolveDmSpaceDisplayName({ chat, oauth2Client, spaceName,
   return null;
 }
 
-export async function resolveGroupChatDisplayName({ chat, oauth2Client, spaceName, currentUserEmail }) {
+export async function resolveGroupChatDisplayName({ chat, oauth2Client, spaceName, currentUserEmail, currentUserGoogleId }) {
   const normalizedCurrentUserEmail = (currentUserEmail || '').toLowerCase();
+
+  // Get current user's Google User ID for reliable self-detection (cross-domain)
+  const myGoogleUserId = currentUserGoogleId || await getMyGoogleUserId(oauth2Client);
   
   // Strategy 1: Get sender names from messages
   try {
@@ -379,6 +460,10 @@ export async function resolveGroupChatDisplayName({ chat, oauth2Client, spaceNam
         
         if (senderType === 'BOT') continue;
         if (!senderUserId) continue;
+
+        // Skip self by Google User ID or email
+        const senderIdClean = senderUserId.replace('users/', '');
+        if (myGoogleUserId && senderIdClean === myGoogleUserId) continue;
         if (senderName && senderName.toLowerCase() === normalizedCurrentUserEmail) continue;
         
         if (senderName && !isPlaceholderSenderName(senderName) && !senderMap.has(senderUserId)) {
@@ -388,7 +473,7 @@ export async function resolveGroupChatDisplayName({ chat, oauth2Client, spaceNam
       
       const memberNames = [...senderMap.values()];
       
-      console.log(`[GroupChat] Messages approach for ${spaceName}: found ${memberNames.length} unique senders: ${memberNames.join(', ')}`);
+      logger.debug(`[GroupChat] Messages approach for ${spaceName}: found ${memberNames.length} unique senders`, { senders: memberNames.join(', ') });
       
       if (memberNames.length > 0) {
         const maxNames = 4;
@@ -399,7 +484,7 @@ export async function resolveGroupChatDisplayName({ chat, oauth2Client, spaceNam
       }
     }
   } catch (err) {
-    console.log(`[GroupChat] Messages approach failed for ${spaceName}: ${err.message?.substring(0, 100)}`);
+    logger.debug(`[GroupChat] Messages approach failed for ${spaceName}`, { error: err.message?.substring(0, 100) });
   }
 
   // Strategy 2: Resolve from member list via People API (fallback)
@@ -419,6 +504,10 @@ export async function resolveGroupChatDisplayName({ chat, oauth2Client, spaceNam
 
       if (memberType === 'BOT') continue;
       if (!memberResourceName || memberResourceName === 'users/me') continue;
+
+      // Skip self by Google User ID
+      const memberUserId = memberResourceName.replace('users/', '');
+      if (myGoogleUserId && memberUserId === myGoogleUserId) continue;
 
       let memberDisplayName = member?.displayName || null;
       let memberEmail = member?.email || null;
@@ -458,7 +547,7 @@ export async function resolveGroupChatDisplayName({ chat, oauth2Client, spaceNam
       return memberNames.slice(0, maxNames).join(', ') + ` +${memberNames.length - maxNames}`;
     }
   } catch (err) {
-    console.log(`[GroupChat] Members approach failed for ${spaceName}: ${err.message?.substring(0, 100)}`);
+    logger.debug(`[GroupChat] Members approach failed for ${spaceName}`, { error: err.message?.substring(0, 100) });
   }
 
   return null;
@@ -466,6 +555,9 @@ export async function resolveGroupChatDisplayName({ chat, oauth2Client, spaceNam
 
 // ── Backfill & derive helpers ────────────────────────────────
 export async function backfillUnknownSenderNamesForSpace({ spaceId, user, chat, oauth2Client, maxRows = 200 }) {
+  // Get current user's Google User ID for reliable self-detection
+  const myGoogleUserId = await getMyGoogleUserId(oauth2Client);
+
   const staleMessages = await prisma.chatMessage.findMany({
     where: {
       spaceId,
@@ -492,18 +584,24 @@ export async function backfillUnknownSenderNamesForSpace({ spaceId, user, chat, 
   for (const staleMessage of staleMessages) {
     try {
       const remote = await chat.spaces.messages.get({ name: staleMessage.messageId });
+
+      // Capture raw sender email BEFORE resolution (People API may return authenticated user's own email for others)
+      const rawSenderEmail = remote.data?.sender?.email || null;
       const { senderName, senderEmail } = await resolveMessageSender(oauth2Client, remote.data);
+
+      // isSentByMe: check by email OR by Google User ID (for external/cross-domain contacts)
+      const senderUserId = (remote.data?.sender?.name || '').replace('users/', '');
+      const isSentByMe = !!(
+        (rawSenderEmail && user.email && rawSenderEmail.toLowerCase() === user.email.toLowerCase()) ||
+        (myGoogleUserId && senderUserId && senderUserId === myGoogleUserId)
+      );
 
       await prisma.chatMessage.update({
         where: { id: staleMessage.id },
         data: {
           senderName,
           senderEmail,
-          isSentByMe: !!(
-            senderEmail &&
-            user.email &&
-            senderEmail.toLowerCase() === user.email.toLowerCase()
-          )
+          isSentByMe
         }
       });
     } catch {
@@ -573,6 +671,9 @@ export async function syncSpacesInBackground(userId) {
     const oauth2Client = getAuthenticatedClient(user.chatCredentials);
     const chat = google.chat({ version: 'v1', auth: oauth2Client });
 
+    // Get current user's Google User ID once for all space resolutions
+    const myGoogleUserId = await getMyGoogleUserId(oauth2Client);
+
     const response = await chat.spaces.list({ pageSize: 100 });
     const spaces = response.data.spaces || [];
 
@@ -598,7 +699,8 @@ export async function syncSpacesInBackground(userId) {
           chat,
           oauth2Client,
           spaceName: space.name,
-          currentUserEmail: user.email
+          currentUserEmail: user.email,
+          currentUserGoogleId: myGoogleUserId
         });
         if (dmName) {
           resolvedDisplayName = dmName;
@@ -610,7 +712,8 @@ export async function syncSpacesInBackground(userId) {
           chat,
           oauth2Client,
           spaceName: space.name,
-          currentUserEmail: user.email
+          currentUserEmail: user.email,
+          currentUserGoogleId: myGoogleUserId
         });
         if (groupName) {
           resolvedDisplayName = groupName;
@@ -665,7 +768,7 @@ export async function syncSpacesInBackground(userId) {
       }
     }
   } catch (error) {
-    console.error('Background space sync error:', error.message);
+    logger.error('Background space sync error', { error: error.message });
     if (isInvalidGrantError(error)) {
       await prisma.user.update({
         where: { id: userId },
@@ -679,6 +782,9 @@ export async function syncSpaceMessages(space, user, oauth2Client) {
   try {
     const chat = google.chat({ version: 'v1', auth: oauth2Client });
 
+    // Get current user's Google User ID for reliable self-detection
+    const myGoogleUserId = await getMyGoogleUserId(oauth2Client);
+
     const response = await chat.spaces.messages.list({
       parent: space.spaceId,
       pageSize: 25,
@@ -690,7 +796,16 @@ export async function syncSpaceMessages(space, user, oauth2Client) {
     for (const msg of remoteMessages) {
       if (!msg.text && (!msg.attachment || msg.attachment.length === 0)) continue;
 
+      // Capture raw sender email BEFORE resolution (People API may return authenticated user's own email for others)
+      const rawSenderEmail = msg.sender?.email || null;
       const { senderName, senderEmail } = await resolveMessageSender(oauth2Client, msg);
+
+      // isSentByMe: check by email OR by Google User ID (for external/cross-domain contacts)
+      const senderUserId = (msg.sender?.name || '').replace('users/', '');
+      const isSentByMe = !!(
+        (rawSenderEmail && user.email && rawSenderEmail.toLowerCase() === user.email.toLowerCase()) ||
+        (myGoogleUserId && senderUserId && senderUserId === myGoogleUserId)
+      );
 
       await prisma.chatMessage.upsert({
         where: {
@@ -703,11 +818,7 @@ export async function syncSpaceMessages(space, user, oauth2Client) {
           threadId: msg.thread?.name || null,
           reactions: toReactionStorage(msg.emojiReactionSummaries),
           attachments: toAttachmentStorage(msg.attachment),
-          isSentByMe: !!(
-            senderEmail &&
-            user.email &&
-            senderEmail.toLowerCase() === user.email.toLowerCase()
-          )
+          isSentByMe
         },
         create: {
           spaceId: space.id,
@@ -719,11 +830,7 @@ export async function syncSpaceMessages(space, user, oauth2Client) {
           threadId: msg.thread?.name || null,
           reactions: toReactionStorage(msg.emojiReactionSummaries),
           attachments: toAttachmentStorage(msg.attachment),
-          isSentByMe: !!(
-            senderEmail &&
-            user.email &&
-            senderEmail.toLowerCase() === user.email.toLowerCase()
-          )
+          isSentByMe
         }
       });
     }
@@ -755,7 +862,7 @@ export async function syncSpaceMessages(space, user, oauth2Client) {
       data: lastMessageData
     });
   } catch (error) {
-    console.error(`Sync error for space ${space.spaceId}:`, error.message);
+    logger.error(`Sync error for space ${space.spaceId}`, { error: error.message });
     if (isInvalidGrantError(error)) {
       await prisma.user.update({
         where: { id: user.id },

@@ -4,8 +4,8 @@ import { z } from 'zod';
 
 export const registerSchema = z.object({
   email: z.string().email('Valid email is required'),
-  username: z.string().min(3, 'Username must be at least 3 characters').max(50, 'Username must be at most 50 characters'),
-  password: z.string().min(8, 'Password must be at least 8 characters'),
+  username: z.string().min(1, 'Username is required').max(50, 'Username must be at most 50 characters'),
+  password: z.string().min(1, 'Password is required'),
   fullName: z.string().optional(),
   deviceInfo: z.string().optional()
 });
@@ -27,17 +27,17 @@ export const loginSchema = z.object({
 });
 
 export const verifyOtpSchema = z.object({
-  tempToken: z.string({ required_error: 'tempToken is required' }),
-  code: z.string().min(6, 'Code must be exactly 6 characters').max(6, 'Code must be exactly 6 characters')
+  tempToken: z.string().optional(),
+  code: z.string().min(6, 'Code must be exactly 6 characters').max(6, 'Code must be exactly 6 characters').optional()
 });
 
 export const changePasswordSchema = z.object({
-  currentPassword: z.string().min(6, 'Current password must be at least 6 characters'),
-  newPassword: z.string().min(8, 'New password must be at least 8 characters')
+  currentPassword: z.string().min(1, 'Current password is required'),
+  newPassword: z.string().min(1, 'New password is required')
 });
 
 export const updateProfileSchema = z.object({
-  fullName: z.string().min(1, 'Full name is required').max(100, 'Full name must be at most 100 characters')
+  fullName: z.string().max(100, 'Full name must be at most 100 characters').optional()
 });
 
 // ── Task Schemas ────────────────────────────────────────────────
@@ -66,7 +66,7 @@ export const taskIdParamSchema = z.object({
 
 export const createCommentSchema = z.object({
   content: z.string().min(1, 'Content is required').max(5000, 'Content must be at most 5000 characters'),
-  mentions: z.array(z.number().int()).optional()
+  mentions: z.array(z.union([z.number().int(), z.string()])).optional()
 });
 
 // ── Project Schemas ─────────────────────────────────────────────
@@ -82,9 +82,15 @@ export const updateProjectSchema = createProjectSchema.partial();
 
 // ── Filter Schemas ──────────────────────────────────────────────
 
+const filterCriterionSchema = z.object({
+  field: z.string().min(1, 'Field is required'),
+  operator: z.string().min(1, 'Operator is required'),
+  value: z.any().optional()
+});
+
 export const createFilterSchema = z.object({
-  name: z.string().min(1, 'Filter name is required').max(100, 'Filter name must be at most 100 characters'),
-  criteria: z.object({}).passthrough()
+  name: z.string().min(1, 'Filter name is required'),
+  criteria: z.array(filterCriterionSchema)
 });
 
 // ── Tag Schemas ─────────────────────────────────────────────────
@@ -104,7 +110,7 @@ export const tagTaskSchema = z.object({
 
 export const taskNoteSchema = z.object({
   content: z.string().min(1, 'Content is required').max(5000, 'Content must be at most 5000 characters'),
-  noteType: z.enum(['general', 'issue', 'decision', 'action']).optional()
+  noteType: z.string().optional()
 });
 
 export const subtaskSchema = z.object({
@@ -113,7 +119,7 @@ export const subtaskSchema = z.object({
 });
 
 export const bulkStatusSchema = z.object({
-  ids: z.array(z.number().int().positive()).min(1, 'At least one ID is required'),
+  ids: z.array(z.number().int().positive()),
   status: z.enum(['pending', 'in_progress', 'completed', 'cancelled']),
   completedAt: z.string().datetime().optional().nullable()
 });
@@ -124,16 +130,16 @@ export const bulkPrioritySchema = z.object({
 });
 
 export const bulkDeleteSchema = z.object({
-  ids: z.array(z.number().int().positive()).min(1, 'At least one ID is required')
+  ids: z.array(z.number().int().positive())
 });
 
 export const taskFilterCriteriaSchema = z.object({
-  criteria: z.object({}).passthrough()
+  criteria: z.array(filterCriterionSchema)
 });
 
 export const taskDependencySchema = z.object({
   dependsOnTaskId: z.coerce.number().int().positive('dependsOnTaskId must be a positive integer'),
-  type: z.enum(['finish-to-start', 'start-to-start', 'finish-to-finish', 'start-to-finish']).optional()
+  type: z.string().optional()
 });
 
 export const criticalPathSchema = z.object({
@@ -323,5 +329,5 @@ export const importTasksSchema = z.object({
 // ── Filter Apply Schema ─────────────────────────────────────────
 
 export const applyFilterSchema = z.object({
-  criteria: z.object({}).passthrough()
+  criteria: z.array(filterCriterionSchema)
 });

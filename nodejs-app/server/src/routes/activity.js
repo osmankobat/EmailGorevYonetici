@@ -14,7 +14,8 @@ router.get('/', authenticate, async (req, res) => {
       take: limit,
       orderBy: { changedAt: 'desc' },
       include: {
-        task: { select: { id: true, title: true } }
+        task: { select: { id: true, title: true } },
+        changedByUser: { select: { id: true, username: true, fullName: true } }
       }
     });
 
@@ -42,7 +43,9 @@ router.get('/', authenticate, async (req, res) => {
         taskId: h.task.id,
         taskTitle: h.task.title,
         description: h.changeDescription || `${h.fieldName}: ${h.oldValue} → ${h.newValue}`,
-        user: h.changedBy,
+        user: h.changedByUser
+          ? (h.changedByUser.fullName || h.changedByUser.username)
+          : h.changedBy,
         timestamp: h.changedAt
       })),
       ...recentTasks.map(t => ({

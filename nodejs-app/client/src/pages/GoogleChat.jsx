@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import axios from '../services/api';
+import { notificationService } from '../services/notificationService';
 import {
   MessageSquare,
   RefreshCw,
@@ -20,12 +21,87 @@ import {
   File,
   X,
   Download,
-  Eye
+  Eye,
+  Search,
+  Trash2,
+  Edit3,
+  CornerUpLeft,
+  Share2,
+  ArrowLeft,
+  UserPlus
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { tr } from 'date-fns/locale';
 import data from '@emoji-mart/data';
 import Picker from '@emoji-mart/react';
+
+// Auth token ile resim yükleyen bileşen
+function AuthImage({ src, alt, className, onClick }) {
+  const [blobUrl, setBlobUrl] = useState(null);
+  const [error, setError] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
+  const maxRetries = 3;
+
+  useEffect(() => {
+    if (!src) return;
+    let cancelled = false;
+    let url = null;
+
+    setError(false);
+
+    // Cleanup old blob URL when src changes
+    setBlobUrl(prev => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+
+    axios.get(src, { responseType: 'blob' })
+      .then(res => {
+        if (cancelled) return;
+        url = URL.createObjectURL(res.data);
+        setBlobUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setBlobUrl(null);
+          setError(true);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [src, retryCount]);
+
+  if (error) {
+    return (
+      <div className={className + ' flex flex-col items-center justify-center bg-gray-100 dark:bg-gray-700 gap-1'}>
+        <ImageIcon size={20} className="text-red-400" />
+        {retryCount < maxRetries ? (
+          <button
+            onClick={(e) => { e.stopPropagation(); setError(false); setBlobUrl(null); setRetryCount(c => c + 1); }}
+            className="text-xs text-blue-500 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+          >
+            Tekrar Dene
+          </button>
+        ) : (
+          <span className="text-xs text-gray-400">Yuklenemedi</span>
+        )}
+      </div>
+    );
+  }
+
+  if (!blobUrl) {
+    return (
+      <div className={className + ' flex items-center justify-center bg-gray-100 dark:bg-gray-700'}>
+        <Loader2 size={20} className="text-gray-400 animate-spin" />
+      </div>
+    );
+  }
+
+  return <img src={blobUrl} alt={alt} className={className} onClick={onClick} />;
+}
 
 export default function GoogleChat() {
   // Data state
@@ -52,9 +128,50 @@ export default function GoogleChat() {
   const [selectedImagePreview, setSelectedImagePreview] = useState(null);
   const [previewImageUrl, setPreviewImageUrl] = useState(null);
 
+  // B1: Thread/Reply
+  const [replyingTo, setReplyingTo] = useState(null);
+
+  // B2: Search
+  const [showSearch, setShowSearch] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState([]);
+  const [searching, setSearching] = useState(false);
+
+  // B3: New DM
+  const [showNewDm, setShowNewDm] = useState(false);
+  const [contactQuery, setContactQuery] = useState('');
+  const [contacts, setContacts] = useState([]);
+  const [contactsLoading, setContactsLoading] = useState(false);
+  const [dmEmail, setDmEmail] = useState('');
+  const [creatingDm, setCreatingDm] = useState(false);
+
+  // B4-B5: Delete/Edit
+  const [deletingMessage, setDeletingMessage] = useState(null);
+  const [confirmDelete, setConfirmDelete] = useState(null);
+  const [editingMessage, setEditingMessage] = useState(null);
+  const [editText, setEditText] = useState('');
+
+  // B6: Members
+  const [showMembers, setShowMembers] = useState(false);
+  const [members, setMembers] = useState([]);
+  const [membersLoading, setMembersLoading] = useState(false);
+
+  // B7: Forward
+  const [forwardingMessage, setForwardingMessage] = useState(null);
+  const [forwardSending, setForwardSending] = useState(false);
+
+  // B8: Mobile
+  const [mobileShowMessages, setMobileShowMessages] = useState(false);
+
   const messagesEndRef = useRef(null);
   const fileInputRef = useRef(null);
   const textareaRef = useRef(null);
+  const selectedSpaceRef = useRef(null);
+
+  // selectedSpace değiştiğinde ref'i güncelle (stale closure önleme)
+  useEffect(() => {
+    selectedSpaceRef.current = selectedSpace;
+  }, [selectedSpace]);
 
   useEffect(() => {
     checkStatus();
@@ -66,9 +183,13 @@ export default function GoogleChat() {
     }
   }, [selectedSpace]);
 
-  // Auto-scroll to bottom when messages change
+  // Auto-scroll: sadece kullanıcı en alttayken scroll et
   useEffect(() => {
-    if (messagesEndRef.current && !messagesLoading) {
+    if (!messagesEndRef.current || messagesLoading) return;
+    const container = messagesEndRef.current.parentElement;
+    if (!container) return;
+    const isNearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 100;
+    if (isNearBottom) {
       messagesEndRef.current.scrollIntoView({ behavior: 'smooth' });
     }
   }, [messages, messagesLoading]);
@@ -95,6 +216,43 @@ export default function GoogleChat() {
 
     setSelectedImagePreview(null);
   }, [selectedFile]);
+
+  // SSE listener: yeni chat mesajı geldiğinde doğrudan mesaj ekle
+  useEffect(() => {
+    const unsubscribe = notificationService.addListener((data) => {
+      if (data.type === 'chat_message') {
+        // Herhangi bir space'e mesaj geldi → space listesini güncelle
+        loadSpaces();
+
+        if (data.spaceId === selectedSpace?.id && data.fullMessage) {
+          // Doğrudan mesajı ekle (anlık görünüm, full reload yok)
+          setMessages(prev => {
+            if (prev.some(m => m.id === data.fullMessage.id)) return prev;
+            return [...prev, data.fullMessage];
+          });
+        } else if (data.spaceId === selectedSpace?.id) {
+          // Fallback: fullMessage yoksa tam yeniden yükle
+          loadMessages(selectedSpace.id, 1);
+        }
+      }
+    });
+
+    return () => unsubscribe();
+  }, [selectedSpace]);
+
+  // Fallback polling: SSE bağlantısı koptuğunda 30sn'de bir güncelle
+  useEffect(() => {
+    if (!connected) return;
+
+    const interval = setInterval(() => {
+      loadSpaces();
+      if (selectedSpace) {
+        loadMessages(selectedSpace.id, 1);
+      }
+    }, 30000); // 30sn fallback polling (SSE zaten real-time)
+
+    return () => clearInterval(interval);
+  }, [connected, selectedSpace]);
 
   const checkStatus = async () => {
     try {
@@ -126,7 +284,15 @@ export default function GoogleChat() {
     try {
       const response = await axios.get('/google-chat/spaces');
       setSpaces(response.data);
-      if (response.data.length > 0 && !selectedSpace) {
+
+      // selectedSpace varsa güncel bilgileriyle güncelle (stale data önleme)
+      const currentSelected = selectedSpaceRef.current;
+      if (currentSelected) {
+        const updated = response.data.find(s => s.id === currentSelected.id);
+        if (updated) {
+          setSelectedSpace(prev => prev?.id === updated.id ? { ...updated } : prev);
+        }
+      } else if (response.data.length > 0) {
         selectSpace(response.data[0]);
       }
     } catch (error) {
@@ -141,15 +307,21 @@ export default function GoogleChat() {
     setSelectedSpace(space);
     setMessages([]);
     setPagination({ page: 1, limit: 50, total: 0, totalPages: 0 });
-    // Reset composer
+    // Reset composer & sub-panels
     setInputText('');
     setSelectedFile(null);
     setShowEmojiPicker(false);
+    setReplyingTo(null);
+    setEditingMessage(null);
+    setShowSearch(false);
+    setSearchQuery('');
+    setSearchResults([]);
+    setShowMembers(false);
+    setMobileShowMessages(true); // B8: mobilde mesaj alanını göster
 
     // Mark as read
     if (space.unreadCount > 0) {
-      axios.post(`/google-chat/spaces/${space.id}/mark-read`).catch(() => {});
-      // Update local state immediately
+      axios.post(`google-chat/spaces/${space.id}/mark-read`).catch(() => {});
       setSpaces(prev => prev.map(s =>
         s.id === space.id ? { ...s, unreadCount: 0, lastReadAt: new Date().toISOString() } : s
       ));
@@ -159,7 +331,7 @@ export default function GoogleChat() {
   const loadMessages = async (spaceId, page) => {
     try {
       setMessagesLoading(true);
-      const response = await axios.get(`/google-chat/spaces/${spaceId}/messages`, {
+      const response = await axios.get(`google-chat/spaces/${spaceId}/messages`, {
         params: { page, limit: 50 }
       });
 
@@ -180,21 +352,23 @@ export default function GoogleChat() {
     try {
       setSyncing(true);
       await axios.post('/google-chat/sync');
-      
+
       // Sync arka planda çalışıyor, kısa bir bekleme sonrası space'leri yenile
       await new Promise(resolve => setTimeout(resolve, 3000));
       await loadSpaces();
-      
-      if (selectedSpace) {
-        await loadMessages(selectedSpace.id, 1);
+
+      const current = selectedSpaceRef.current;
+      if (current) {
+        await loadMessages(current.id, 1);
       }
 
       // İkinci bir yenileme daha yap (arka plan sync tamamlanmış olabilir)
       setTimeout(async () => {
         try {
           await loadSpaces();
-          if (selectedSpace) {
-            await loadMessages(selectedSpace.id, 1);
+          const latest = selectedSpaceRef.current;
+          if (latest) {
+            await loadMessages(latest.id, 1);
           }
         } catch {}
       }, 10000);
@@ -209,7 +383,7 @@ export default function GoogleChat() {
   const createTaskFromMessage = async (messageId) => {
     try {
       setCreatingTask(messageId);
-      await axios.post(`/google-chat/messages/${messageId}/create-task`);
+      await axios.post(`google-chat/messages/${messageId}/create-task`);
 
       // Update message state locally to show "Task Created" badge
       setMessages(prev => prev.map(msg =>
@@ -236,29 +410,38 @@ export default function GoogleChat() {
         formData.append('text', inputText.trim());
       }
 
-      // Thread ID mantığı eklenebilir (şu an düz mesaj)
-      // formData.append('threadId', ...);
+      // B1: Thread/reply desteği
+      // threadId DB'de null olabilir - bu durumda mesajin kendi messageId'sini thread olarak kullan
+      const threadId = replyingTo?.threadId || replyingTo?.messageId || null;
+      if (threadId) {
+        formData.append('threadId', threadId);
+      }
 
       let response;
       if (selectedFile) {
         formData.append('file', selectedFile);
-        response = await axios.post(`/google-chat/spaces/${selectedSpace.id}/send-with-file`, formData, {
+        response = await axios.post(`google-chat/spaces/${selectedSpace.id}/send-with-file`, formData, {
           headers: { 'Content-Type': 'multipart/form-data' }
         });
       } else {
-        response = await axios.post(`/google-chat/spaces/${selectedSpace.id}/send`, {
-          text: inputText.trim()
+        response = await axios.post(`google-chat/spaces/${selectedSpace.id}/send`, {
+          text: inputText.trim(),
+          ...(threadId && { threadId })
         });
       }
 
-      // Add new message to list locally
+      // Add new message to list locally (duplicate kontrolü ile)
       if (response.data.message) {
-        setMessages(prev => [...prev, response.data.message]);
+        setMessages(prev => {
+          if (prev.some(m => m.id === response.data.message.id)) return prev;
+          return [...prev, response.data.message];
+        });
       }
 
       // Reset composer
       setInputText('');
       setSelectedFile(null);
+      setReplyingTo(null);
       if (textareaRef.current) {
         textareaRef.current.style.height = 'auto';
       }
@@ -333,7 +516,7 @@ export default function GoogleChat() {
     if (reactionTarget) {
       // Add reaction to message
       try {
-        const response = await axios.post(`/google-chat/messages/${reactionTarget}/react`, {
+        const response = await axios.post(`google-chat/messages/${reactionTarget}/react`, {
           emoji: emoji.native
         });
 
@@ -360,8 +543,7 @@ export default function GoogleChat() {
   const handleReactionClick = async (messageId, emoji, isReactedByMe) => {
     try {
       if (isReactedByMe) {
-        // Remove reaction
-        const response = await axios.delete(`/google-chat/messages/${messageId}/react`, {
+        const response = await axios.delete(`google-chat/messages/${messageId}/react`, {
           data: { emoji }
         });
 
@@ -372,8 +554,7 @@ export default function GoogleChat() {
           return msg;
         }));
       } else {
-        // Add reaction (same emoji, new user)
-        const response = await axios.post(`/google-chat/messages/${messageId}/react`, {
+        const response = await axios.post(`google-chat/messages/${messageId}/react`, {
           emoji
         });
 
@@ -386,6 +567,144 @@ export default function GoogleChat() {
       }
     } catch (error) {
       console.error('Reaction toggle error:', error);
+    }
+  };
+
+  // ── B2: Message Search ──────────────────────────────────────
+  const handleSearch = async () => {
+    if (!searchQuery.trim() || !selectedSpace) return;
+    try {
+      setSearching(true);
+      const response = await axios.get(`google-chat/spaces/${selectedSpace.id}/messages/search`, {
+        params: { q: searchQuery.trim() }
+      });
+      setSearchResults(response.data.messages || []);
+    } catch (error) {
+      console.error('Search error:', error);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const scrollToMessage = (messageId) => {
+    const el = document.getElementById(`msg-${messageId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.classList.add('ring-2', 'ring-yellow-400');
+      setTimeout(() => el.classList.remove('ring-2', 'ring-yellow-400'), 2000);
+    }
+    setShowSearch(false);
+    setSearchQuery('');
+    setSearchResults([]);
+  };
+
+  // ── B3: New DM ─────────────────────────────────────────────
+  const loadContacts = async (query) => {
+    try {
+      setContactsLoading(true);
+      const response = await axios.get('/google-chat/contacts', { params: { q: query } });
+      setContacts(response.data || []);
+    } catch (error) {
+      console.error('Contacts error:', error);
+    } finally {
+      setContactsLoading(false);
+    }
+  };
+
+  const handleCreateDm = async (email) => {
+    if (!email?.trim()) return;
+    try {
+      setCreatingDm(true);
+      const response = await axios.post('/google-chat/spaces/create-dm', { email: email.trim() });
+      setShowNewDm(false);
+      setDmEmail('');
+      setContactQuery('');
+      setContacts([]);
+      await loadSpaces();
+      // Select the new space
+      if (response.data) {
+        selectSpace(response.data);
+      }
+    } catch (error) {
+      console.error('Create DM error:', error);
+      alert('DM oluşturulamadı: ' + (error.response?.data?.error || error.message));
+    } finally {
+      setCreatingDm(false);
+    }
+  };
+
+  // ── B4: Delete Message ─────────────────────────────────────
+  const handleDeleteMessage = async (messageId) => {
+    try {
+      setDeletingMessage(messageId);
+      await axios.delete(`google-chat/messages/${messageId}`);
+      setMessages(prev => prev.filter(msg => msg.id !== messageId));
+      setConfirmDelete(null);
+    } catch (error) {
+      console.error('Delete error:', error);
+      alert('Mesaj silinemedi: ' + (error.response?.data?.error || error.message));
+    } finally {
+      setDeletingMessage(null);
+    }
+  };
+
+  // ── B5: Edit Message ───────────────────────────────────────
+  const handleStartEdit = (message) => {
+    setEditingMessage(message.id);
+    setEditText(message.text || '');
+  };
+
+  const handleSaveEdit = async (messageId) => {
+    if (!editText.trim()) return;
+    try {
+      const response = await axios.patch(`google-chat/messages/${messageId}`, {
+        text: editText.trim()
+      });
+      setMessages(prev => prev.map(msg =>
+        msg.id === messageId ? { ...response.data.message } : msg
+      ));
+      setEditingMessage(null);
+      setEditText('');
+    } catch (error) {
+      console.error('Edit error:', error);
+      alert('Mesaj düzenlenemedi: ' + (error.response?.data?.error || error.message));
+    }
+  };
+
+  const handleCancelEdit = () => {
+    setEditingMessage(null);
+    setEditText('');
+  };
+
+  // ── B6: Members ────────────────────────────────────────────
+  const loadMembers = async () => {
+    if (!selectedSpace) return;
+    try {
+      setMembersLoading(true);
+      setShowMembers(true);
+      const response = await axios.get(`google-chat/spaces/${selectedSpace.id}/members`);
+      setMembers(response.data.members || []);
+    } catch (error) {
+      console.error('Members error:', error);
+    } finally {
+      setMembersLoading(false);
+    }
+  };
+
+  // ── B7: Forward Message ────────────────────────────────────
+  const handleForwardMessage = async (targetSpaceId) => {
+    if (!forwardingMessage) return;
+    try {
+      setForwardSending(true);
+      const forwardText = `↪️ İletilen mesaj (${forwardingMessage.senderName || 'Bilinmeyen'}):\n${forwardingMessage.text || ''}`;
+      await axios.post(`google-chat/spaces/${targetSpaceId}/send`, { text: forwardText });
+      setForwardingMessage(null);
+      alert('Mesaj iletildi!');
+    } catch (error) {
+      console.error('Forward error:', error);
+      alert('Mesaj iletilemedi: ' + (error.response?.data?.error || error.message));
+    } finally {
+      setForwardSending(false);
     }
   };
 
@@ -441,20 +760,38 @@ export default function GoogleChat() {
   };
 
   const getProxyUrl = (att) => {
+    const fname = att.name ? `&filename=${encodeURIComponent(att.name)}` : '';
     if (att.resourceName) {
-      return `/api/google-chat/attachment-proxy?resourceName=${encodeURIComponent(att.resourceName)}`;
+      return `google-chat/attachment-proxy?resourceName=${encodeURIComponent(att.resourceName)}${fname}`;
     }
     if (att.downloadUrl) {
-      return `/api/google-chat/attachment-proxy?url=${encodeURIComponent(att.downloadUrl)}`;
+      return `google-chat/attachment-proxy?url=${encodeURIComponent(att.downloadUrl)}${fname}`;
     }
     return null;
   };
 
   const getProxyThumbUrl = (att) => {
     if (att.thumbnailUrl) {
-      return `/api/google-chat/attachment-proxy?url=${encodeURIComponent(att.thumbnailUrl)}`;
+      return `google-chat/attachment-proxy?url=${encodeURIComponent(att.thumbnailUrl)}`;
     }
     return getProxyUrl(att);
+  };
+
+  const handleDownload = async (url, filename) => {
+    try {
+      const response = await axios.get(url, { responseType: 'blob' });
+      const blobUrl = URL.createObjectURL(response.data);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = filename || 'download';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(blobUrl);
+    } catch (error) {
+      console.error('Download error:', error);
+      alert('Dosya indirilemedi');
+    }
   };
 
   const renderAttachments = (attachmentsJson) => {
@@ -478,7 +815,7 @@ export default function GoogleChat() {
           return (
             <div key={index} className="flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-lg max-w-sm">
               {isImage && thumbUrl ? (
-                <img
+                <AuthImage
                   src={thumbUrl}
                   alt={att.name}
                   className="w-16 h-16 object-cover rounded cursor-pointer hover:opacity-80 transition-opacity"
@@ -501,15 +838,12 @@ export default function GoogleChat() {
                     </button>
                   )}
                   {proxyUrl && (
-                    <a
-                      href={proxyUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      download={att.name}
+                    <button
+                      onClick={() => handleDownload(proxyUrl, att.name)}
                       className="text-xs text-blue-600 hover:underline flex items-center gap-1"
                     >
                       <Download size={12} /> İndir
-                    </a>
+                    </button>
                   )}
                 </div>
               </div>
@@ -593,17 +927,26 @@ export default function GoogleChat() {
   return (
     <div className="flex h-[calc(100vh-6rem)] bg-white dark:bg-gray-900 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden">
       {/* Sidebar - Space List */}
-      <div className="w-80 border-r border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 flex flex-col">
+      <div className={`w-80 border-r border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 flex flex-col ${mobileShowMessages ? 'hidden lg:flex' : 'flex w-full lg:w-80'}`}>
         <div className="p-4 border-b border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 flex justify-between items-center sticky top-0">
           <h2 className="font-semibold text-gray-800 dark:text-gray-100">Sohbetler</h2>
-          <button
-            onClick={syncAll}
-            disabled={syncing}
-            className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-full transition-colors"
-            title="Eşitle"
-          >
-            <RefreshCw size={18} className={`text-gray-600 dark:text-gray-300 ${syncing ? 'animate-spin' : ''}`} />
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => { setShowNewDm(true); loadContacts(''); }}
+              className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-full transition-colors"
+              title="Yeni DM"
+            >
+              <UserPlus size={18} className="text-gray-600 dark:text-gray-300" />
+            </button>
+            <button
+              onClick={syncAll}
+              disabled={syncing}
+              className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-full transition-colors"
+              title="Eşitle"
+            >
+              <RefreshCw size={18} className={`text-gray-600 dark:text-gray-300 ${syncing ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-2 space-y-4">
@@ -784,12 +1127,19 @@ export default function GoogleChat() {
       </div>
 
       {/* Main Content */}
-      <div className="flex-1 flex flex-col min-w-0 bg-white dark:bg-gray-900">
+      <div className={`flex-1 flex flex-col min-w-0 bg-white dark:bg-gray-900 ${mobileShowMessages ? 'flex' : 'hidden lg:flex'}`}>
         {selectedSpace ? (
           <>
             {/* Header */}
             <div className="p-4 border-b border-gray-200 dark:border-gray-700 flex justify-between items-center bg-white dark:bg-gray-800 shadow-sm z-10">
               <div className="flex items-center">
+                {/* B8: Mobile back button */}
+                <button
+                  onClick={() => { setMobileShowMessages(false); setSelectedSpace(null); }}
+                  className="lg:hidden mr-2 p-1 hover:bg-gray-100 dark:hover:bg-gray-700 rounded"
+                >
+                  <ArrowLeft size={20} className="text-gray-600 dark:text-gray-300" />
+                </button>
                 {selectedSpace.spaceType === 'DM' ? (
                   <User className="mr-2 text-blue-600" size={20} />
                 ) : (
@@ -797,10 +1147,71 @@ export default function GoogleChat() {
                 )}
                 <h3 className="font-semibold text-gray-800 dark:text-gray-100">{selectedSpace.displayName}</h3>
               </div>
-              <div className="text-xs text-gray-500 dark:text-gray-400">
-                {messages.length} mesaj
+              <div className="flex items-center gap-2">
+                {/* B2: Search toggle */}
+                <button
+                  onClick={() => { setShowSearch(!showSearch); setSearchResults([]); setSearchQuery(''); }}
+                  className={`p-2 rounded-full transition-colors ${showSearch ? 'bg-blue-100 dark:bg-blue-900/30 text-blue-600' : 'text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-700'}`}
+                  title="Mesaj ara"
+                >
+                  <Search size={18} />
+                </button>
+                {/* B6: Members button */}
+                <button
+                  onClick={loadMembers}
+                  className={`p-2 rounded-full transition-colors ${showMembers ? 'bg-blue-100 dark:bg-blue-900/30 text-blue-600' : 'text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-700'}`}
+                  title="Üyeler"
+                >
+                  <Users size={18} />
+                </button>
+                <span className="text-xs text-gray-500 dark:text-gray-400">
+                  {messages.length} mesaj
+                </span>
               </div>
             </div>
+
+            {/* B2: Search Bar */}
+            {showSearch && (
+              <div className="p-3 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
+                    placeholder="Mesajlarda ara..."
+                    className="flex-1 px-3 py-2 text-sm border border-gray-200 dark:border-gray-600 rounded-lg bg-gray-50 dark:bg-gray-900 focus:ring-2 focus:ring-blue-200 dark:focus:ring-blue-800 outline-none"
+                    autoFocus
+                  />
+                  <button
+                    onClick={handleSearch}
+                    disabled={searching || !searchQuery.trim()}
+                    className="px-3 py-2 bg-blue-600 text-white text-sm rounded-lg hover:bg-blue-700 disabled:opacity-50"
+                  >
+                    {searching ? <Loader2 size={16} className="animate-spin" /> : 'Ara'}
+                  </button>
+                </div>
+                {searchResults.length > 0 && (
+                  <div className="mt-2 max-h-48 overflow-y-auto space-y-1">
+                    {searchResults.map(r => (
+                      <button
+                        key={r.id}
+                        onClick={() => scrollToMessage(r.id)}
+                        className="w-full text-left p-2 text-sm hover:bg-gray-100 dark:hover:bg-gray-700 rounded"
+                      >
+                        <span className="font-medium text-gray-700 dark:text-gray-200">{r.senderName}</span>
+                        <span className="text-gray-400 mx-1">·</span>
+                        <span className="text-xs text-gray-400">{formatDate(r.createTime)}</span>
+                        <p className="text-xs text-gray-500 truncate">{r.text}</p>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {searchResults.length === 0 && searchQuery && !searching && (
+                  <p className="mt-2 text-xs text-gray-400 text-center">Sonuç bulunamadı</p>
+                )}
+              </div>
+            )}
 
             {/* Messages Area */}
             <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-gray-50 dark:bg-gray-900">
@@ -828,12 +1239,20 @@ export default function GoogleChat() {
                 </div>
               )}
 
-              {messages.map((message) => {
+              {messages.map((message, idx) => {
                 // Check if message is from me (isSentByMe flag from backend)
                 const isMe = message.isSentByMe;
+                // B1: Thread grouping - mesajın bir thread'e ait olup olmadığını kontrol et
+                const hasThread = !!message.threadId;
+                const prevMsg = idx > 0 ? messages[idx - 1] : null;
+                const isThreadContinuation = hasThread && prevMsg?.threadId === message.threadId;
 
                 return (
-                  <div key={message.id} className={`group flex gap-3 ${isMe ? 'flex-row-reverse' : 'flex-row'}`}>
+                  <div
+                    key={message.id}
+                    id={`msg-${message.id}`}
+                    className={`group flex gap-3 transition-all ${isMe ? 'flex-row-reverse' : 'flex-row'} ${isThreadContinuation ? 'ml-6 pl-3 border-l-2 border-blue-200 dark:border-blue-800' : ''}`}
+                  >
                     {/* Avatar */}
                     <div className="flex-shrink-0 mt-1">
                       <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs text-white font-medium ${
@@ -859,7 +1278,40 @@ export default function GoogleChat() {
                           ? 'bg-blue-600 text-white rounded-tr-none'
                           : 'bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 border border-gray-100 dark:border-gray-700 rounded-tl-none'
                       }`}>
-                        {message.text}
+                        {/* B5: Inline Edit Mode */}
+                        {editingMessage === message.id ? (
+                          <div className="space-y-2">
+                            <textarea
+                              value={editText}
+                              onChange={(e) => setEditText(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSaveEdit(message.id); }
+                                if (e.key === 'Escape') handleCancelEdit();
+                              }}
+                              className="w-full min-h-[60px] p-2 text-sm rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 resize-none focus:ring-2 focus:ring-blue-300 outline-none"
+                              autoFocus
+                            />
+                            <div className="flex gap-2 justify-end">
+                              <button onClick={handleCancelEdit} className="px-2 py-1 text-xs text-gray-500 hover:text-gray-700 dark:hover:text-gray-300">
+                                İptal
+                              </button>
+                              <button onClick={() => handleSaveEdit(message.id)} className="px-3 py-1 text-xs bg-green-600 text-white rounded hover:bg-green-700">
+                                Kaydet
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            {message.text}
+
+                            {/* B5: Düzenlendi etiketi */}
+                            {message.editedAt && (
+                              <span className={`text-xs italic ml-1 ${isMe ? 'text-blue-200' : 'text-gray-400'}`}>
+                                (düzenlendi)
+                              </span>
+                            )}
+                          </>
+                        )}
 
                         {/* Attachments */}
                         {renderAttachments(message.attachments)}
@@ -872,8 +1324,18 @@ export default function GoogleChat() {
                           </div>
                         )}
 
-                        {/* Hover Actions */}
-                        <div className={`absolute top-0 ${isMe ? '-left-16' : '-right-16'} opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1 p-1`}>
+                        {/* Hover Actions - Expanded */}
+                        <div className={`absolute top-0 ${isMe ? '-left-28' : '-right-28'} opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-0.5 p-1`}>
+                          {/* B1: Reply */}
+                          <button
+                            onClick={() => setReplyingTo(message)}
+                            className="p-1.5 bg-white dark:bg-gray-800 rounded-full shadow border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-500 dark:text-gray-300"
+                            title="Yanıtla"
+                          >
+                            <CornerUpLeft size={13} />
+                          </button>
+
+                          {/* Reaction */}
                           <button
                             onClick={() => {
                               setReactionTarget(message.id);
@@ -882,21 +1344,53 @@ export default function GoogleChat() {
                             className="p-1.5 bg-white dark:bg-gray-800 rounded-full shadow border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-500 dark:text-gray-300"
                             title="Tepki ekle"
                           >
-                            <Smile size={14} />
+                            <Smile size={13} />
                           </button>
 
+                          {/* B7: Forward */}
+                          <button
+                            onClick={() => setForwardingMessage(message)}
+                            className="p-1.5 bg-white dark:bg-gray-800 rounded-full shadow border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-500 dark:text-gray-300"
+                            title="İlet"
+                          >
+                            <Share2 size={13} />
+                          </button>
+
+                          {/* Create Task */}
                           {!message.taskCreated && (
                             <button
                               onClick={() => createTaskFromMessage(message.id)}
                               disabled={creatingTask === message.id}
-                               className="p-1.5 bg-white dark:bg-gray-800 rounded-full shadow border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-500 dark:text-gray-300"
+                              className="p-1.5 bg-white dark:bg-gray-800 rounded-full shadow border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-500 dark:text-gray-300"
                               title="Görev Oluştur"
                             >
                               {creatingTask === message.id ? (
-                                <Loader2 size={14} className="animate-spin" />
+                                <Loader2 size={13} className="animate-spin" />
                               ) : (
-                                <Plus size={14} />
+                                <Plus size={13} />
                               )}
+                            </button>
+                          )}
+
+                          {/* B5: Edit (own messages) */}
+                          {isMe && (
+                            <button
+                              onClick={() => handleStartEdit(message)}
+                              className="p-1.5 bg-white dark:bg-gray-800 rounded-full shadow border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-500 dark:text-gray-300"
+                              title="Düzenle"
+                            >
+                              <Edit3 size={13} />
+                            </button>
+                          )}
+
+                          {/* B4: Delete (own messages) */}
+                          {isMe && (
+                            <button
+                              onClick={() => setConfirmDelete(message.id)}
+                              className="p-1.5 bg-white dark:bg-gray-800 rounded-full shadow border border-gray-200 dark:border-gray-700 hover:bg-red-50 dark:hover:bg-red-900/30 text-gray-500 dark:text-gray-300 hover:text-red-500"
+                              title="Sil"
+                            >
+                              <Trash2 size={13} />
                             </button>
                           )}
                         </div>
@@ -920,6 +1414,21 @@ export default function GoogleChat() {
               onDragLeave={handleDragLeave}
               onDrop={handleDrop}
             >
+              {/* B1: Reply indicator */}
+              {replyingTo && (
+                <div className="mb-2 p-2 bg-blue-50 dark:bg-blue-950/30 border-l-4 border-blue-400 rounded-r-lg flex items-center justify-between">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-blue-600 dark:text-blue-400">
+                      <CornerUpLeft size={12} className="inline mr-1" />
+                      {replyingTo.senderName || 'Bilinmeyen'} kişisine yanıt
+                    </p>
+                    <p className="text-xs text-gray-500 truncate">{replyingTo.text}</p>
+                  </div>
+                  <button onClick={() => setReplyingTo(null)} className="ml-2 p-1 hover:bg-blue-100 dark:hover:bg-blue-900/40 rounded">
+                    <X size={14} className="text-gray-400" />
+                  </button>
+                </div>
+              )}
               {/* Selected File Preview */}
               {selectedFile && (
                 <div className="mb-2 p-2 bg-blue-50 dark:bg-blue-950/30 border border-blue-100 dark:border-blue-800 rounded-lg">
@@ -966,7 +1475,7 @@ export default function GoogleChat() {
                     }}
                     onPaste={handlePaste}
                     placeholder={`Google Chat'te mesaj yazın...`}
-                    className="w-full max-h-32 min-h-[44px] py-3 pl-4 pr-12 bg-transparent border-none resize-none focus:ring-0 text-sm text-gray-900 dark:text-gray-100 placeholder:text-gray-500 dark:placeholder:text-gray-400"
+                    className="w-full max-h-32 min-h-[44px] py-3 pl-4 pr-12 bg-transparent border-none resize-none focus:ring-0 focus:outline-none outline-none text-sm text-gray-900 dark:text-gray-100 placeholder:text-gray-500 dark:placeholder:text-gray-400"
                     rows={1}
                   />
 
@@ -1041,6 +1550,195 @@ export default function GoogleChat() {
         )}
       </div>
 
+      {/* B6: Members Panel (Right Drawer) */}
+      {showMembers && (
+        <>
+          <div className="fixed inset-0 z-40 bg-black/30" onClick={() => setShowMembers(false)} />
+          <div className="fixed right-0 top-0 bottom-0 w-80 bg-white dark:bg-gray-800 z-50 shadow-xl border-l border-gray-200 dark:border-gray-700 flex flex-col">
+            <div className="p-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
+              <h3 className="font-semibold text-gray-800 dark:text-gray-100">Üyeler</h3>
+              <button onClick={() => setShowMembers(false)} className="p-1 hover:bg-gray-100 dark:hover:bg-gray-700 rounded">
+                <X size={20} className="text-gray-500" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              {membersLoading ? (
+                <div className="flex justify-center py-8">
+                  <Loader2 className="animate-spin text-gray-400" size={24} />
+                </div>
+              ) : members.length === 0 ? (
+                <p className="text-center text-gray-400 text-sm py-8">Üye bulunamadı</p>
+              ) : (
+                members.map((member, idx) => (
+                  <div key={idx} className="flex items-center gap-3 p-2 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700/50">
+                    <div className={`w-9 h-9 rounded-full flex items-center justify-center text-white text-sm font-medium ${member.isMe ? 'bg-blue-600' : 'bg-gray-400'}`}>
+                      {(member.name || '?').charAt(0).toUpperCase()}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium text-gray-800 dark:text-gray-100 truncate">
+                        {member.name}{member.isMe && <span className="text-xs text-blue-500 ml-1">(Sen)</span>}
+                      </p>
+                      {member.email && (
+                        <p className="text-xs text-gray-400 truncate">{member.email}</p>
+                      )}
+                    </div>
+                    <span className="text-xs text-gray-400 capitalize">{member.role?.toLowerCase()}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* B3: New DM Modal */}
+      {showNewDm && (
+        <>
+          <div className="fixed inset-0 z-40 bg-black/40" onClick={() => setShowNewDm(false)} />
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <div className="bg-white dark:bg-gray-800 rounded-xl shadow-xl w-full max-w-md border border-gray-200 dark:border-gray-700">
+              <div className="p-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
+                <h3 className="font-semibold text-gray-800 dark:text-gray-100">Yeni Sohbet</h3>
+                <button onClick={() => setShowNewDm(false)} className="p-1 hover:bg-gray-100 dark:hover:bg-gray-700 rounded">
+                  <X size={20} className="text-gray-500" />
+                </button>
+              </div>
+              <div className="p-4 space-y-3">
+                <div>
+                  <label className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-1 block">E-posta adresi</label>
+                  <div className="flex gap-2">
+                    <input
+                      type="email"
+                      value={dmEmail}
+                      onChange={(e) => setDmEmail(e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && handleCreateDm(dmEmail)}
+                      placeholder="kullanici@domain.com"
+                      className="flex-1 px-3 py-2 text-sm border border-gray-200 dark:border-gray-600 rounded-lg bg-gray-50 dark:bg-gray-900 focus:ring-2 focus:ring-blue-200 dark:focus:ring-blue-800 outline-none"
+                      autoFocus
+                    />
+                    <button
+                      onClick={() => handleCreateDm(dmEmail)}
+                      disabled={!dmEmail.trim() || creatingDm}
+                      className="px-4 py-2 bg-blue-600 text-white text-sm rounded-lg hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1"
+                    >
+                      {creatingDm ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
+                      Başlat
+                    </button>
+                  </div>
+                </div>
+
+                {/* Contact search */}
+                <div>
+                  <input
+                    type="text"
+                    value={contactQuery}
+                    onChange={(e) => { setContactQuery(e.target.value); loadContacts(e.target.value); }}
+                    placeholder="Kişi ara..."
+                    className="w-full px-3 py-2 text-sm border border-gray-200 dark:border-gray-600 rounded-lg bg-gray-50 dark:bg-gray-900 focus:ring-2 focus:ring-blue-200 dark:focus:ring-blue-800 outline-none"
+                  />
+                </div>
+
+                <div className="max-h-48 overflow-y-auto space-y-1">
+                  {contactsLoading ? (
+                    <div className="flex justify-center py-4"><Loader2 className="animate-spin text-gray-400" size={20} /></div>
+                  ) : (
+                    contacts.map((contact, idx) => (
+                      <button
+                        key={idx}
+                        onClick={() => { setDmEmail(contact.email); handleCreateDm(contact.email); }}
+                        className="w-full flex items-center gap-3 p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 text-left"
+                      >
+                        <div className="w-8 h-8 rounded-full bg-blue-500 flex items-center justify-center text-white text-xs font-medium">
+                          {(contact.name || contact.email || '?').charAt(0).toUpperCase()}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          {contact.name && <p className="text-sm font-medium text-gray-800 dark:text-gray-100 truncate">{contact.name}</p>}
+                          <p className="text-xs text-gray-400 truncate">{contact.email}</p>
+                        </div>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* B4: Delete Confirmation Dialog */}
+      {confirmDelete && (
+        <>
+          <div className="fixed inset-0 z-40 bg-black/40" onClick={() => setConfirmDelete(null)} />
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <div className="bg-white dark:bg-gray-800 rounded-xl shadow-xl w-full max-w-sm border border-gray-200 dark:border-gray-700 p-6">
+              <h3 className="font-semibold text-gray-800 dark:text-gray-100 mb-2">Mesajı Sil</h3>
+              <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
+                Bu mesajı silmek istediğinize emin misiniz? Bu işlem geri alınamaz.
+              </p>
+              <div className="flex gap-2 justify-end">
+                <button
+                  onClick={() => setConfirmDelete(null)}
+                  className="px-4 py-2 text-sm text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg"
+                >
+                  İptal
+                </button>
+                <button
+                  onClick={() => handleDeleteMessage(confirmDelete)}
+                  disabled={deletingMessage === confirmDelete}
+                  className="px-4 py-2 text-sm bg-red-600 text-white rounded-lg hover:bg-red-700 disabled:opacity-50 flex items-center gap-1"
+                >
+                  {deletingMessage === confirmDelete ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
+                  Sil
+                </button>
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* B7: Forward Dialog */}
+      {forwardingMessage && (
+        <>
+          <div className="fixed inset-0 z-40 bg-black/40" onClick={() => setForwardingMessage(null)} />
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <div className="bg-white dark:bg-gray-800 rounded-xl shadow-xl w-full max-w-md border border-gray-200 dark:border-gray-700">
+              <div className="p-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
+                <h3 className="font-semibold text-gray-800 dark:text-gray-100">Mesajı İlet</h3>
+                <button onClick={() => setForwardingMessage(null)} className="p-1 hover:bg-gray-100 dark:hover:bg-gray-700 rounded">
+                  <X size={20} className="text-gray-500" />
+                </button>
+              </div>
+              <div className="p-3 bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700">
+                <p className="text-xs text-gray-400 mb-1">İletilecek mesaj:</p>
+                <p className="text-sm text-gray-700 dark:text-gray-200 line-clamp-3">{forwardingMessage.text}</p>
+              </div>
+              <div className="max-h-64 overflow-y-auto p-2">
+                {spaces.filter(s => s.id !== selectedSpace?.id).map(space => (
+                  <button
+                    key={space.id}
+                    onClick={() => handleForwardMessage(space.id)}
+                    disabled={forwardSending}
+                    className="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 text-left disabled:opacity-50"
+                  >
+                    <div className={`w-9 h-9 rounded-full flex items-center justify-center text-white text-sm font-medium ${space.spaceType === 'DM' ? 'bg-blue-500' : 'bg-green-500'}`}>
+                      {space.spaceType === 'DM' ? (space.displayName?.charAt(0) || '?').toUpperCase() : <Users size={16} />}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium text-gray-800 dark:text-gray-100 truncate">{space.displayName}</p>
+                      <p className="text-xs text-gray-400">{space.spaceType === 'DM' ? 'DM' : 'Grup'}</p>
+                    </div>
+                    <Share2 size={16} className="text-gray-400 flex-shrink-0" />
+                  </button>
+                ))}
+                {spaces.filter(s => s.id !== selectedSpace?.id).length === 0 && (
+                  <p className="text-sm text-gray-400 text-center py-4">Başka sohbet bulunamadı</p>
+                )}
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+
       {/* Fullscreen Image Preview Modal */}
       {previewImageUrl && (
         <div
@@ -1054,23 +1752,19 @@ export default function GoogleChat() {
             >
               <X size={28} />
             </button>
-            <img
+            <AuthImage
               src={previewImageUrl}
               alt="Önizleme"
               className="w-full h-full object-contain rounded-lg"
               onClick={(e) => e.stopPropagation()}
             />
             <div className="absolute bottom-4 right-4 flex gap-2">
-              <a
-                href={previewImageUrl}
-                target="_blank"
-                rel="noreferrer"
-                download
-                onClick={(e) => e.stopPropagation()}
+              <button
+                onClick={(e) => { e.stopPropagation(); handleDownload(previewImageUrl, 'image'); }}
                 className="px-3 py-2 bg-white/90 text-gray-800 rounded-lg text-sm font-medium hover:bg-white flex items-center gap-1.5 shadow"
               >
                 <Download size={14} /> İndir
-              </a>
+              </button>
             </div>
           </div>
         </div>

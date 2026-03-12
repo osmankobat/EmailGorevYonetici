@@ -108,7 +108,8 @@ router.post('/process', authenticate, async (req, res) => {
           priority: recurring.priority,
           category: recurring.category,
           dueDate: recurring.nextDue,
-          assigneeId: recurring.assigneeId
+          assigneeId: recurring.assigneeId,
+          source: 'recurring'
         }
       });
 

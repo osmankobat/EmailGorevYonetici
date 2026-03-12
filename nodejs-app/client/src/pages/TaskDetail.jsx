@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useTaskStore } from '../store/taskStore';
-import { ArrowLeft, Calendar, Tag, Clock, CheckCircle2, Circle, Plus, Send, Edit2 } from 'lucide-react';
+import { ArrowLeft, Calendar, Tag, Clock, CheckCircle2, Circle, Plus, Send, Edit2, Trash2, Check, X } from 'lucide-react';
+import api from '../services/api';
 import TimeTracker from '../components/TimeTracker';
 import TaskReminders from '../components/TaskReminders';
 import FileAttachments from '../components/FileAttachments';
@@ -17,6 +18,8 @@ export default function TaskDetail() {
   const [loading, setLoading] = useState(true);
   const [editingProgress, setEditingProgress] = useState(false);
   const [progressValue, setProgressValue] = useState(0);
+  const [editingSubtask, setEditingSubtask] = useState(null);
+  const [editSubtaskTitle, setEditSubtaskTitle] = useState('');
 
   useEffect(() => {
     fetchTask(id).finally(() => setLoading(false));
@@ -55,6 +58,28 @@ export default function TaskDetail() {
     fetchTask(id);
   };
 
+  const handleEditSubtask = async (subtaskId) => {
+    if (!editSubtaskTitle.trim()) return;
+    try {
+      await api.patch(`/tasks/subtasks/${subtaskId}`, { title: editSubtaskTitle.trim() });
+      setEditingSubtask(null);
+      setEditSubtaskTitle('');
+      fetchTask(id);
+    } catch (error) {
+      alert('Alt görev düzenlenemedi: ' + (error.response?.data?.error || error.message));
+    }
+  };
+
+  const handleDeleteSubtask = async (subtaskId) => {
+    if (!confirm('Bu alt görevi silmek istediğinize emin misiniz?')) return;
+    try {
+      await api.delete(`/tasks/subtasks/${subtaskId}`);
+      fetchTask(id);
+    } catch (error) {
+      alert('Alt görev silinemedi: ' + (error.response?.data?.error || error.message));
+    }
+  };
+
   if (loading) return <div className="text-center py-12">Yükleniyor...</div>;
   if (!currentTask) return <div className="text-center py-12">Görev bulunamadı</div>;
 
@@ -71,6 +96,18 @@ export default function TaskDetail() {
           <div>
             <h1 className="text-2xl font-bold text-gray-800 dark:text-white">{task.title}</h1>
             {task.emailFrom && <p className="text-sm text-gray-500 mt-1">📧 {task.emailFrom}</p>}
+            <div className="flex flex-wrap gap-3 mt-2">
+              {task.createdBy && (
+                <span className="text-sm text-gray-500">
+                  Oluşturan: {task.createdBy.fullName || task.createdBy.username}
+                </span>
+              )}
+              {task.assignee && (
+                <span className="text-sm text-gray-500">
+                  Atanan: {task.assignee.fullName || task.assignee.username}
+                </span>
+              )}
+            </div>
           </div>
           <select value={task.status} onChange={(e) => handleStatusChange(e.target.value)} className="input w-auto">
             <option value="pending">Bekliyor</option>
@@ -159,11 +196,50 @@ export default function TaskDetail() {
         <h3 className="font-semibold mb-4">Alt Görevler</h3>
         <div className="space-y-2 mb-4">
           {(task.subtasks || []).map(st => (
-            <div key={st.id} className="flex items-center gap-3 p-2 bg-gray-50 dark:bg-gray-700/50 rounded">
+            <div key={st.id} className="flex items-center gap-3 p-2 bg-gray-50 dark:bg-gray-700/50 rounded group">
               <button onClick={() => { toggleSubtask(st.id); fetchTask(id); }}>
                 {st.completed ? <CheckCircle2 className="w-5 h-5 text-green-500" /> : <Circle className="w-5 h-5 text-gray-400" />}
               </button>
-              <span className={st.completed ? 'line-through text-gray-400' : ''}>{st.title}</span>
+              {editingSubtask === st.id ? (
+                <div className="flex-1 flex items-center gap-2">
+                  <input
+                    className="input flex-1 text-sm py-1"
+                    value={editSubtaskTitle}
+                    onChange={(e) => setEditSubtaskTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleEditSubtask(st.id);
+                      if (e.key === 'Escape') { setEditingSubtask(null); setEditSubtaskTitle(''); }
+                    }}
+                    autoFocus
+                  />
+                  <button onClick={() => handleEditSubtask(st.id)} className="text-green-600 hover:text-green-700">
+                    <Check className="w-4 h-4" />
+                  </button>
+                  <button onClick={() => { setEditingSubtask(null); setEditSubtaskTitle(''); }} className="text-gray-400 hover:text-gray-600">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <span className={`flex-1 ${st.completed ? 'line-through text-gray-400' : ''}`}>{st.title}</span>
+                  <div className="hidden group-hover:flex items-center gap-1">
+                    <button
+                      onClick={() => { setEditingSubtask(st.id); setEditSubtaskTitle(st.title); }}
+                      className="p-1 text-gray-400 hover:text-blue-600 rounded"
+                      title="Düzenle"
+                    >
+                      <Edit2 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      onClick={() => handleDeleteSubtask(st.id)}
+                      className="p-1 text-gray-400 hover:text-red-600 rounded"
+                      title="Sil"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           ))}
         </div>
@@ -197,8 +273,16 @@ export default function TaskDetail() {
           <div className="space-y-2 text-sm">
             {task.history.slice(0, 10).map(h => (
               <div key={h.id} className="flex justify-between text-gray-500">
-                <span>{h.changeDescription || `${h.fieldName}: ${h.oldValue} → ${h.newValue}`}</span>
-                <span>{new Date(h.changedAt).toLocaleString('tr-TR')}</span>
+                <div className="flex flex-col">
+                  <span>{h.changeDescription || `${h.fieldName}: ${h.oldValue} → ${h.newValue}`}</span>
+                  <span className="text-xs text-gray-400">
+                    {h.changedByUser
+                      ? (h.changedByUser.fullName || h.changedByUser.username)
+                      : h.changedBy}
+                    {' — '}
+                    {new Date(h.changedAt).toLocaleString('tr-TR')}
+                  </span>
+                </div>
               </div>
             ))}
           </div>

@@ -173,7 +173,7 @@ export default function Users() {
               <tr key={user.id} className="border-b border-gray-100 dark:border-gray-700/50 hover:bg-gray-50 dark:hover:bg-gray-700/30">
                 <td className="py-3 px-4">
                   <div className="flex items-center gap-3">
-                    <div className={`w-10 h-10 rounded-full flex items-center justify-center ${user.role === 'admin' ? 'bg-purple-100 dark:bg-purple-900/30' : 'bg-blue-100 dark:bg-blue-900/30'}`}>
+                    <div className={`w-10 h-10 rounded-full flex items-center justify-center ${user.role === 'admin' ? 'bg-purple-100 dark:bg-purple-900/30' : user.role === 'manager' ? 'bg-blue-100 dark:bg-blue-900/30' : 'bg-gray-100 dark:bg-gray-700'}`}>
                       {user.role === 'admin' ? (
                         <Shield className="w-5 h-5 text-purple-600 dark:text-purple-400" />
                       ) : (
@@ -188,8 +188,8 @@ export default function Users() {
                 </td>
                 <td className="py-3 px-4 text-gray-600 dark:text-gray-300">{user.email}</td>
                 <td className="py-3 px-4">
-                  <span className={`px-2 py-1 rounded-full text-xs font-medium ${user.role === 'admin' ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400' : 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300'}`}>
-                    {user.role === 'admin' ? 'Admin' : 'Kullanıcı'}
+                  <span className={`px-2 py-1 rounded-full text-xs font-medium ${user.role === 'admin' ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400' : user.role === 'manager' ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400' : 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300'}`}>
+                    {user.role === 'admin' ? 'Admin' : user.role === 'manager' ? 'Manager' : 'Kullanıcı'}
                   </span>
                 </td>
                 <td className="py-3 px-4">
@@ -209,7 +209,7 @@ export default function Users() {
                 <td className="py-3 px-4 text-gray-600 dark:text-gray-300">
                   <span title="Oluşturulan">{user._count?.tasks || 0}</span>
                   {' / '}
-                  <span title="Atanan">{user._count?.assignedTasks || 0}</span>
+                  <span title="Atanan">{user._count?.createdTasks || 0}</span>
                 </td>
                 <td className="py-3 px-4 text-sm text-gray-500 dark:text-gray-400">
                   {user.lastLogin ? new Date(user.lastLogin).toLocaleString('tr-TR') : 'Hiç'}
@@ -319,6 +319,7 @@ export default function Users() {
                   disabled={editingUser?.id === currentUser.id}
                 >
                   <option value="user">Kullanıcı</option>
+                  <option value="manager">Manager</option>
                   <option value="admin">Admin</option>
                 </select>
               </div>

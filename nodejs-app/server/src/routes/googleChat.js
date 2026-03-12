@@ -6,6 +6,8 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import prisma from '../lib/prisma.js';
 import { authenticate } from '../middleware/auth.js';
+import logger from '../lib/logger.js';
+import axios from 'axios';
 import { analyzeEmailForTasks } from '../services/aiAnalyzer.js';
 import {
   parseJsonArray,
@@ -17,6 +19,7 @@ import {
   createOAuth2Client,
   getAuthenticatedClient,
   resolveBestSenderName,
+  resolveSenderInfo,
   sanitizeSpaceDisplayName,
   syncSpacesInBackground,
   syncSpaceMessages
@@ -48,6 +51,41 @@ const upload = multer({
 
 const router = Router();
 
+function parseUserIdFromState(state) {
+  if (typeof state !== 'string') return null;
+  const normalized = state.trim();
+  if (!/^\d+$/.test(normalized)) return null;
+
+  const userId = Number.parseInt(normalized, 10);
+  return Number.isSafeInteger(userId) && userId > 0 ? userId : null;
+}
+
+function mapOAuthCallbackError(error) {
+  if (isInvalidGrantError(error)) {
+    return 'oauth_invalid_grant';
+  }
+
+  const responseError = error?.response?.data?.error;
+  if (typeof responseError === 'string' && responseError.trim()) {
+    return responseError.trim().toLowerCase();
+  }
+
+  return 'oauth_callback_failed';
+}
+
+function redirectChatOAuthError(res, frontendUrl, errorCode) {
+  const safeCode = encodeURIComponent(errorCode || 'oauth_callback_failed');
+  return res.redirect(`${frontendUrl}/settings?chat=error&message=${safeCode}`);
+}
+
+// Express qs parser + karakterini boşluğa çevirir ve Google auth code'unu bozar.
+// Ham URL'den code parametresini decodeURIComponent ile çıkararak bu sorunu önleriz.
+function getRawCodeFromUrl(req) {
+  const queryString = (req.originalUrl || '').split('?')[1] || '';
+  const match = queryString.match(/(?:^|&)code=([^&]*)/);
+  return match ? decodeURIComponent(match[1]) : '';
+}
+
 // ── Auth Routes ──────────────────────────────────────────────
 
 // Get OAuth URL for Chat scopes
@@ -77,16 +115,43 @@ router.get('/auth-url', authenticate, (req, res) => {
 // OAuth callback
 router.get('/callback', async (req, res) => {
   const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+  let userId = null;
+
   try {
-    const { code, state } = req.query;
-    const userId = parseInt(state);
+    // Express qs parser + karakterini boşluğa çevirir, code bozulur.
+    // Ham URL'den code'u çıkarıyoruz.
+    const code = getRawCodeFromUrl(req);
+    const state = typeof req.query.state === 'string' ? req.query.state : '';
+    const oauthError = typeof req.query.error === 'string' ? req.query.error.trim() : '';
+
+    userId = parseUserIdFromState(state);
 
     if (!userId) {
-      return res.redirect(`${frontendUrl}/settings?chat=error&message=invalid_state`);
+      return redirectChatOAuthError(res, frontendUrl, 'invalid_state');
+    }
+
+    if (oauthError) {
+      return redirectChatOAuthError(res, frontendUrl, oauthError.toLowerCase());
+    }
+
+    if (!code) {
+      return redirectChatOAuthError(res, frontendUrl, 'missing_code');
     }
 
     const oauth2Client = createOAuth2Client();
+
+    logger.info('Chat token exchange started', {
+      redirectUri: process.env.GOOGLE_CHAT_REDIRECT_URI || process.env.GMAIL_REDIRECT_URI?.replace('/gmail/', '/google-chat/'),
+      clientIdPrefix: process.env.GMAIL_CLIENT_ID?.substring(0, 20),
+      codeLength: code.length
+    });
+
     const { tokens } = await oauth2Client.getToken(code);
+
+    logger.info('Chat token exchange successful', {
+      hasAccessToken: !!tokens.access_token,
+      hasRefreshToken: !!tokens.refresh_token
+    });
 
     await prisma.user.update({
       where: { id: userId },
@@ -98,8 +163,26 @@ router.get('/callback', async (req, res) => {
 
     res.redirect(`${frontendUrl}/settings?chat=connected`);
   } catch (error) {
-    console.error('Google Chat callback error:', error);
-    res.redirect(`${frontendUrl}/settings?chat=error&message=${encodeURIComponent(error.message)}`);
+    logger.error('Chat OAuth callback error', {
+      message: error?.message,
+      code: error?.code,
+      responseStatus: error?.response?.status,
+      responseData: error?.response?.data,
+      errorDescription: error?.response?.data?.error_description,
+      errorType: error?.response?.data?.error
+    });
+
+    const errorCode = mapOAuthCallbackError(error);
+
+    if (errorCode === 'oauth_invalid_grant' && userId) {
+      await prisma.user.update({
+        where: { id: userId },
+        data: { chatCredentials: null, chatConnectedAt: null }
+      }).catch(() => {});
+    }
+
+    logger.error('Google Chat callback error', { errorCode, detail: error?.response?.data || error?.message });
+    return redirectChatOAuthError(res, frontendUrl, errorCode);
   }
 });
 
@@ -184,7 +267,7 @@ router.get('/spaces', authenticate, async (req, res) => {
 
         // Arka planda isim çözümlemesi başlat
         syncSpacesInBackground(req.user.id).catch(err =>
-          console.error('Background spaces sync failed:', err.message)
+          logger.error('Background spaces sync failed', { error: err.message })
         );
 
         return res.json(freshSpaces);
@@ -211,7 +294,7 @@ router.get('/spaces', authenticate, async (req, res) => {
 
     // Cache varsa hemen döndür, arka planda güncelle
     syncSpacesInBackground(req.user.id).catch(err =>
-      console.error('Background spaces sync failed:', err.message)
+      logger.error('Background spaces sync failed', { error: err.message })
     );
 
     // Compute unread counts for each space
@@ -324,7 +407,7 @@ router.get('/spaces/:id/messages', authenticate, async (req, res) => {
       } else {
         // Normal durumda background sync devam etsin
         syncSpaceMessages(space, user, oauth2Client).catch(err =>
-          console.error('Background sync failed:', err)
+          logger.error('Background sync failed', { error: err.message })
         );
       }
     } else {
@@ -385,10 +468,16 @@ router.post('/spaces/:id/send', authenticate, async (req, res) => {
       requestBody.thread = { name: threadId };
     }
 
-    const response = await chat.spaces.messages.create({
+    const createParams = {
       parent: space.spaceId,
       requestBody
-    });
+    };
+    // Google Chat API requires messageReplyOption for threaded replies
+    if (threadId) {
+      createParams.messageReplyOption = 'REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD';
+    }
+
+    const response = await chat.spaces.messages.create(createParams);
 
     const created = response.data;
     const senderEmail = created?.sender?.email || req.user.email || null;
@@ -479,30 +568,54 @@ router.post('/spaces/:id/send-with-file', authenticate, (req, res, next) => {
     const oauth2Client = getAuthenticatedClient(user.chatCredentials);
     const chat = google.chat({ version: 'v1', auth: oauth2Client });
 
-    // Direct multipart upload: messages.create with media parameter
+    // Direct REST API multipart upload (googleapis library chat media upload is unreliable)
     const messageText = text.trim() || `📎 ${req.file.originalname}`;
-    
-    const createParams = {
-      parent: space.spaceId,
-      requestBody: {
-        text: messageText
-      },
-      media: {
-        mimeType: req.file.mimetype,
-        body: fs.createReadStream(req.file.path)
-      }
-    };
-
-    if (threadId) {
-      createParams.requestBody.thread = { name: threadId };
+    const accessToken = (await oauth2Client.getAccessToken())?.token;
+    if (!accessToken) {
+      fs.unlinkSync(req.file.path);
+      return res.status(401).json({ error: 'OAuth token alinamadi' });
     }
 
-    const response = await chat.spaces.messages.create(createParams);
+    const uploadUrl = `https://chat.googleapis.com/upload/v1/${space.spaceId}/messages?uploadType=multipart`;
+    const boundary = `boundary_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+    const metadata = JSON.stringify({
+      text: messageText,
+      ...(threadId && { thread: { name: threadId } })
+    });
+
+    const fileBuffer = fs.readFileSync(req.file.path);
+    const safeName = req.file.originalname.replace(/"/g, '');
+    const multipartBody = Buffer.concat([
+      Buffer.from(
+        `--${boundary}\r\n` +
+        `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+        `${metadata}\r\n` +
+        `--${boundary}\r\n` +
+        `Content-Type: ${req.file.mimetype}\r\n` +
+        `Content-Disposition: attachment; filename="${safeName}"\r\n\r\n`
+      ),
+      fileBuffer,
+      Buffer.from(`\r\n--${boundary}--`)
+    ]);
+
+    const uploadResponse = await axios.post(uploadUrl, multipartBody, {
+      headers: {
+        'Authorization': `Bearer ${accessToken}`,
+        'Content-Type': `multipart/related; boundary=${boundary}`
+      },
+      validateStatus: () => true
+    });
+
+    if (uploadResponse.status >= 400) {
+      const errBody = typeof uploadResponse.data === 'string' ? uploadResponse.data : JSON.stringify(uploadResponse.data);
+      logger.error('Chat file upload failed', { status: uploadResponse.status, body: errBody });
+      throw new Error(`Dosya yuklenemedi (${uploadResponse.status})`);
+    }
 
     // Cleanup uploaded file
     fs.unlinkSync(req.file.path);
 
-    const created = response.data;
+    const created = uploadResponse.data;
     const senderEmail = created?.sender?.email || req.user.email || null;
     const senderName = resolveBestSenderName({
       senderName: created?.sender?.displayName || req.user.fullName || req.user.username || 'Ben',
@@ -583,7 +696,7 @@ router.post('/spaces/:id/send-with-file', authenticate, (req, res, next) => {
       });
     }
 
-    console.error('File send error:', error);
+    logger.error('File send error', { error: error.message });
     res.status(500).json({ error: error.message });
   }
 });
@@ -801,9 +914,9 @@ router.post('/sync', authenticate, async (req, res) => {
           await syncSpaceMessages(space, user, oauth2Client);
         }
 
-        console.log(`Sync completed for user ${req.user.id}: ${spaces.length} spaces`);
+        logger.info(`Sync completed for user ${req.user.id}: ${spaces.length} spaces`);
       } catch (error) {
-        console.error('Background sync error:', error.message);
+        logger.error('Background sync error', { error: error.message });
         if (isInvalidGrantError(error)) {
           await prisma.user.update({
             where: { id: req.user.id },
@@ -886,10 +999,39 @@ router.delete('/disconnect', authenticate, async (req, res) => {
   }
 });
 
+// Helper: set Content-Disposition header with proper filename
+function setContentDisposition(res, contentType, filename) {
+  const originalName = filename || 'dosya';
+  // ASCII-safe filename for basic header (strip non-ASCII)
+  const asciiName = originalName.replace(/[^\x20-\x7E]/g, '_').replace(/"/g, '');
+  // Full filename preserved via UTF-8 encoding
+  const encodedName = encodeURIComponent(originalName.replace(/"/g, '')).replace(/'/g, '%27');
+  const disposition = contentType && contentType.startsWith('image/') ? 'inline' : 'attachment';
+  res.setHeader('Content-Disposition', `${disposition}; filename="${asciiName}"; filename*=UTF-8''${encodedName}`);
+}
+
+// Helper: derive a filename from DB attachment metadata when resourceName is known
+async function resolveFilenameFromDb(resourceName) {
+  try {
+    const msgRecord = await prisma.chatMessage.findFirst({
+      where: { attachments: { contains: resourceName } },
+      select: { attachments: true }
+    });
+    if (msgRecord?.attachments) {
+      const attachments = JSON.parse(msgRecord.attachments);
+      const match = attachments.find(a => a.resourceName === resourceName);
+      if (match?.name) return match.name;
+    }
+  } catch {
+    // no-op
+  }
+  return null;
+}
+
 // Proxy download for Chat attachments (Google internal URLs require OAuth)
 router.get('/attachment-proxy', authenticate, async (req, res) => {
   try {
-    const { resourceName, url } = req.query;
+    const { resourceName, url, filename: qFilename } = req.query;
     
     const user = await prisma.user.findUnique({ where: { id: req.user.id } });
     if (!user?.chatCredentials) {
@@ -897,24 +1039,100 @@ router.get('/attachment-proxy', authenticate, async (req, res) => {
     }
 
     const oauth2Client = getAuthenticatedClient(user.chatCredentials);
-    
-    if (resourceName) {
-      // Use media.download API with the resource name
-      const chat = google.chat({ version: 'v1', auth: oauth2Client });
-      const response = await chat.media.download({
-        resourceName,
-      }, { responseType: 'stream' });
 
-      // Forward content type header
-      const contentType = response.headers?.['content-type'] || 'application/octet-stream';
-      res.setHeader('Content-Type', contentType);
-      
-      // For images, allow inline display (preview)
-      if (contentType.startsWith('image/')) {
-        res.setHeader('Content-Disposition', 'inline');
+    // Resolve best filename: query param > DB lookup > fallback
+    let filename = qFilename || null;
+
+    if (resourceName) {
+      if (!filename) {
+        filename = await resolveFilenameFromDb(resourceName);
       }
-      
-      response.data.pipe(res);
+
+      const chat = google.chat({ version: 'v1', auth: oauth2Client });
+
+      const accessToken = (await oauth2Client.getAccessToken())?.token;
+      if (!accessToken) {
+        return res.status(401).json({ error: 'OAuth token alinamadi' });
+      }
+
+      // Strategy 1: media.download API
+      try {
+        const response = await chat.media.download({
+          resourceName,
+        }, { responseType: 'stream' });
+
+        const contentType = response.headers?.['content-type'] || 'application/octet-stream';
+        res.setHeader('Content-Type', contentType);
+        res.setHeader('Cache-Control', 'private, max-age=3600');
+        setContentDisposition(res, contentType, filename || 'dosya');
+
+        response.data.pipe(res);
+        return;
+      } catch (downloadError) {
+        logger.warn('media.download failed (strategy 1)', {
+          resourceName,
+          status: downloadError?.code || downloadError?.response?.status,
+          error: downloadError.message
+        });
+      }
+
+      // Strategy 2: Direct REST API media download
+      try {
+        const directUrl = `https://chat.googleapis.com/v1/media/${resourceName}?alt=media`;
+        const directResponse = await axios.get(directUrl, {
+          headers: { 'Authorization': `Bearer ${accessToken}` },
+          responseType: 'arraybuffer',
+          validateStatus: () => true
+        });
+
+        if (directResponse.status >= 200 && directResponse.status < 300) {
+          const contentType = directResponse.headers['content-type'] || 'application/octet-stream';
+          res.setHeader('Content-Type', contentType);
+          res.setHeader('Cache-Control', 'private, max-age=3600');
+          setContentDisposition(res, contentType, filename || 'dosya');
+
+          res.send(Buffer.from(directResponse.data));
+          return;
+        }
+        logger.warn('Direct REST media download failed (strategy 2)', { status: directResponse.status });
+      } catch (directError) {
+        logger.warn('Direct REST download error (strategy 2)', { error: directError.message });
+      }
+
+      // Strategy 3: DB downloadUrl fallback
+      try {
+        const msgRecord = await prisma.chatMessage.findFirst({
+          where: { attachments: { contains: resourceName } },
+          select: { attachments: true }
+        });
+
+        if (msgRecord?.attachments) {
+          const attachments = JSON.parse(msgRecord.attachments);
+          const match = attachments.find(a => a.resourceName === resourceName);
+          if (!filename && match?.name) filename = match.name;
+          if (match?.downloadUrl) {
+            const fallbackResponse = await axios.get(match.downloadUrl, {
+              headers: { 'Authorization': `Bearer ${accessToken}` },
+              responseType: 'arraybuffer',
+              validateStatus: () => true
+            });
+
+            if (fallbackResponse.status >= 200 && fallbackResponse.status < 300) {
+              const contentType = fallbackResponse.headers['content-type'] || 'application/octet-stream';
+              res.setHeader('Content-Type', contentType);
+              res.setHeader('Cache-Control', 'private, max-age=3600');
+              setContentDisposition(res, contentType, filename || 'dosya');
+
+              res.send(Buffer.from(fallbackResponse.data));
+              return;
+            }
+          }
+        }
+      } catch (fallbackError) {
+        logger.warn('DB URL fallback also failed (strategy 3)', { error: fallbackError.message });
+      }
+
+      return res.status(404).json({ error: 'Dosya indirilemedi — tum indirme yontemleri basarisiz' });
     } else if (url) {
       // Fallback: fetch the downloadUri/thumbnailUri directly with OAuth token
       const accessToken = (await oauth2Client.getAccessToken())?.token;
@@ -922,28 +1140,407 @@ router.get('/attachment-proxy', authenticate, async (req, res) => {
         return res.status(401).json({ error: 'Token alinamadi' });
       }
 
-      const response = await fetch(url, {
-        headers: { 'Authorization': `Bearer ${accessToken}` }
+      const response = await axios.get(url, {
+        headers: { 'Authorization': `Bearer ${accessToken}` },
+        responseType: 'arraybuffer',
+        validateStatus: () => true
       });
 
-      if (!response.ok) {
+      if (response.status >= 400) {
         return res.status(response.status).json({ error: 'Dosya indirilemedi' });
       }
 
-      const contentType = response.headers.get('content-type') || 'application/octet-stream';
+      const contentType = response.headers['content-type'] || 'application/octet-stream';
       res.setHeader('Content-Type', contentType);
-      
-      if (contentType.startsWith('image/')) {
-        res.setHeader('Content-Disposition', 'inline');
-      }
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      setContentDisposition(res, contentType, filename || 'dosya');
 
-      const arrayBuffer = await response.arrayBuffer();
-      res.send(Buffer.from(arrayBuffer));
+      res.send(Buffer.from(response.data));
     } else {
       return res.status(400).json({ error: 'resourceName veya url gerekli' });
     }
   } catch (error) {
-    console.error('Attachment proxy error:', error.message);
+    logger.error('Attachment proxy error', { error: error.message });
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// ── B2: Message Search ───────────────────────────────────────
+
+router.get('/spaces/:id/messages/search', authenticate, async (req, res) => {
+  try {
+    const spaceDbId = parseInt(req.params.id);
+    const q = (req.query.q || '').trim();
+
+    if (!q) {
+      return res.status(400).json({ error: 'Arama terimi gerekli' });
+    }
+
+    const space = await prisma.chatSpace.findFirst({
+      where: { id: spaceDbId, userId: req.user.id }
+    });
+
+    if (!space) {
+      return res.status(404).json({ error: 'Space bulunamadi' });
+    }
+
+    const messages = await prisma.chatMessage.findMany({
+      where: {
+        spaceId: spaceDbId,
+        text: { contains: q }
+      },
+      orderBy: { createTime: 'desc' },
+      take: 50,
+      include: {
+        task: { select: { id: true, title: true, status: true } }
+      }
+    });
+
+    res.json({ messages, query: q });
+  } catch (error) {
+    logger.error('Message search error', { error: error.message });
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// ── B3: Create DM ────────────────────────────────────────────
+
+router.post('/spaces/create-dm', authenticate, async (req, res) => {
+  try {
+    const email = req.body?.email?.trim();
+
+    if (!email) {
+      return res.status(400).json({ error: 'E-posta adresi gerekli' });
+    }
+
+    const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+
+    if (!user?.chatCredentials) {
+      return res.status(400).json({ error: 'Google Chat baglantisi gerekli' });
+    }
+
+    const oauth2Client = getAuthenticatedClient(user.chatCredentials);
+    const chat = google.chat({ version: 'v1', auth: oauth2Client });
+
+    // Use spaces.setup to create or find existing DM
+    const response = await chat.spaces.setup({
+      requestBody: {
+        space: { spaceType: 'DIRECT_MESSAGE' },
+        memberships: [
+          { member: { name: 'users/me', type: 'HUMAN' } },
+          { member: { name: `users/${email}`, type: 'HUMAN' } }
+        ]
+      }
+    });
+
+    const spaceData = response.data;
+    const spaceType = 'DM';
+
+    // Resolve display name for the DM
+    let displayName = email.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+
+    const dbSpace = await prisma.chatSpace.upsert({
+      where: {
+        userId_spaceId: { userId: req.user.id, spaceId: spaceData.name }
+      },
+      update: { isActive: true },
+      create: {
+        userId: req.user.id,
+        spaceId: spaceData.name,
+        displayName,
+        spaceType
+      }
+    });
+
+    res.status(201).json(dbSpace);
+  } catch (error) {
+    if (isReauthRequiredError(error)) {
+      return res.status(403).json({
+        code: 'CHAT_REAUTH_REQUIRED',
+        error: 'DM olusturmak icin Google Chat baglantisini yeniden onaylayin.'
+      });
+    }
+    if (isInvalidGrantError(error)) {
+      await prisma.user.update({
+        where: { id: req.user.id },
+        data: { chatCredentials: null, chatConnectedAt: null }
+      });
+      return res.status(401).json({
+        code: 'CHAT_CONNECTION_EXPIRED',
+        error: 'Google Chat baglantisi sona erdi.'
+      });
+    }
+    logger.error('Create DM error', { error: error.message });
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// ── B3: Contacts / Directory ─────────────────────────────────
+
+router.get('/contacts', authenticate, async (req, res) => {
+  try {
+    const q = (req.query.q || '').trim();
+    const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+
+    if (!user?.chatCredentials) {
+      return res.status(400).json({ error: 'Google Chat baglantisi gerekli' });
+    }
+
+    const oauth2Client = getAuthenticatedClient(user.chatCredentials);
+    const people = google.people({ version: 'v1', auth: oauth2Client });
+
+    let contacts = [];
+
+    try {
+      const response = await people.people.listDirectoryPeople({
+        readMask: 'names,emailAddresses,photos',
+        sources: ['DIRECTORY_SOURCE_TYPE_DOMAIN_PROFILE'],
+        pageSize: 200
+      });
+
+      const directoryPeople = response.data.people || [];
+      contacts = directoryPeople
+        .map(person => ({
+          name: person.names?.[0]?.displayName || null,
+          email: person.emailAddresses?.[0]?.value || null,
+          photo: person.photos?.[0]?.url || null
+        }))
+        .filter(c => c.email);
+    } catch {
+      // Directory API may not be available, try contacts
+      try {
+        const response = await people.people.connections.list({
+          resourceName: 'people/me',
+          personFields: 'names,emailAddresses,photos',
+          pageSize: 200
+        });
+
+        const connections = response.data.connections || [];
+        contacts = connections
+          .map(person => ({
+            name: person.names?.[0]?.displayName || null,
+            email: person.emailAddresses?.[0]?.value || null,
+            photo: person.photos?.[0]?.url || null
+          }))
+          .filter(c => c.email);
+      } catch {
+        // no-op
+      }
+    }
+
+    // Filter by query if provided
+    if (q) {
+      const lowerQ = q.toLowerCase();
+      contacts = contacts.filter(c =>
+        (c.name && c.name.toLowerCase().includes(lowerQ)) ||
+        (c.email && c.email.toLowerCase().includes(lowerQ))
+      );
+    }
+
+    res.json(contacts);
+  } catch (error) {
+    logger.error('Contacts error', { error: error.message });
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// ── B4: Delete Message ───────────────────────────────────────
+
+router.delete('/messages/:id', authenticate, async (req, res) => {
+  try {
+    const messageDbId = parseInt(req.params.id);
+
+    const [dbMessage, user] = await Promise.all([
+      prisma.chatMessage.findUnique({
+        where: { id: messageDbId },
+        include: { space: true }
+      }),
+      prisma.user.findUnique({ where: { id: req.user.id } })
+    ]);
+
+    if (!dbMessage) {
+      return res.status(404).json({ error: 'Mesaj bulunamadi' });
+    }
+
+    if (dbMessage.space.userId !== req.user.id) {
+      return res.status(403).json({ error: 'Yetkisiz erisim' });
+    }
+
+    if (!dbMessage.isSentByMe) {
+      return res.status(403).json({ error: 'Sadece kendi mesajlarinizi silebilirsiniz' });
+    }
+
+    if (!user?.chatCredentials) {
+      return res.status(400).json({ error: 'Google Chat baglantisi gerekli' });
+    }
+
+    const oauth2Client = getAuthenticatedClient(user.chatCredentials);
+    const chat = google.chat({ version: 'v1', auth: oauth2Client });
+
+    try {
+      await chat.spaces.messages.delete({ name: dbMessage.messageId });
+    } catch (apiError) {
+      logger.warn('Google Chat API delete failed, removing locally', { error: apiError.message });
+    }
+
+    await prisma.chatMessage.delete({ where: { id: messageDbId } });
+
+    res.json({ success: true });
+  } catch (error) {
+    if (isReauthRequiredError(error)) {
+      return res.status(403).json({
+        code: 'CHAT_REAUTH_REQUIRED',
+        error: 'Mesaj silmek icin Google Chat baglantisini yeniden onaylayin.'
+      });
+    }
+    logger.error('Delete message error', { error: error.message });
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// ── B5: Edit Message ─────────────────────────────────────────
+
+router.patch('/messages/:id', authenticate, async (req, res) => {
+  try {
+    const messageDbId = parseInt(req.params.id);
+    const newText = req.body?.text?.trim();
+
+    if (!newText) {
+      return res.status(400).json({ error: 'Mesaj metni gerekli' });
+    }
+
+    const [dbMessage, user] = await Promise.all([
+      prisma.chatMessage.findUnique({
+        where: { id: messageDbId },
+        include: { space: true }
+      }),
+      prisma.user.findUnique({ where: { id: req.user.id } })
+    ]);
+
+    if (!dbMessage) {
+      return res.status(404).json({ error: 'Mesaj bulunamadi' });
+    }
+
+    if (dbMessage.space.userId !== req.user.id) {
+      return res.status(403).json({ error: 'Yetkisiz erisim' });
+    }
+
+    if (!dbMessage.isSentByMe) {
+      return res.status(403).json({ error: 'Sadece kendi mesajlarinizi duzenleyebilirsiniz' });
+    }
+
+    if (!user?.chatCredentials) {
+      return res.status(400).json({ error: 'Google Chat baglantisi gerekli' });
+    }
+
+    const oauth2Client = getAuthenticatedClient(user.chatCredentials);
+    const chat = google.chat({ version: 'v1', auth: oauth2Client });
+
+    try {
+      await chat.spaces.messages.patch({
+        name: dbMessage.messageId,
+        updateMask: 'text',
+        requestBody: { text: newText }
+      });
+    } catch (apiError) {
+      logger.warn('Google Chat API patch failed, updating locally', { error: apiError.message });
+    }
+
+    const updated = await prisma.chatMessage.update({
+      where: { id: messageDbId },
+      data: {
+        text: newText,
+        editedAt: new Date()
+      },
+      include: {
+        task: { select: { id: true, title: true, status: true } }
+      }
+    });
+
+    res.json({ message: updated });
+  } catch (error) {
+    if (isReauthRequiredError(error)) {
+      return res.status(403).json({
+        code: 'CHAT_REAUTH_REQUIRED',
+        error: 'Mesaj duzenlemek icin Google Chat baglantisini yeniden onaylayin.'
+      });
+    }
+    logger.error('Edit message error', { error: error.message });
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// ── B6: Space Members ────────────────────────────────────────
+
+router.get('/spaces/:id/members', authenticate, async (req, res) => {
+  try {
+    const spaceDbId = parseInt(req.params.id);
+
+    const [space, user] = await Promise.all([
+      prisma.chatSpace.findFirst({ where: { id: spaceDbId, userId: req.user.id } }),
+      prisma.user.findUnique({ where: { id: req.user.id } })
+    ]);
+
+    if (!space) {
+      return res.status(404).json({ error: 'Space bulunamadi' });
+    }
+
+    if (!user?.chatCredentials) {
+      return res.status(400).json({ error: 'Google Chat baglantisi gerekli' });
+    }
+
+    const oauth2Client = getAuthenticatedClient(user.chatCredentials);
+    const chat = google.chat({ version: 'v1', auth: oauth2Client });
+
+    const response = await chat.spaces.members.list({
+      parent: space.spaceId,
+      pageSize: 100
+    });
+
+    const memberships = response.data.memberships || [];
+    const members = [];
+
+    for (const membership of memberships) {
+      const member = membership?.member || {};
+      const memberType = member?.type || membership?.memberType || null;
+
+      if (memberType === 'BOT') continue;
+
+      const memberResourceName = member?.name || null;
+      let displayName = member?.displayName || null;
+      let email = member?.email || null;
+
+      if ((!displayName || !email) && memberResourceName) {
+        try {
+          const resolved = await resolveSenderInfo(oauth2Client, memberResourceName);
+          displayName = displayName || resolved?.displayName || null;
+          email = email || resolved?.email || null;
+        } catch {
+          // no-op
+        }
+      }
+
+      members.push({
+        name: resolveBestSenderName({
+          senderName: displayName,
+          senderEmail: email,
+          senderResourceName: memberResourceName
+        }),
+        email,
+        role: membership?.role || 'MEMBER',
+        isMe: email && user.email && email.toLowerCase() === user.email.toLowerCase()
+      });
+    }
+
+    res.json({ members, total: members.length });
+  } catch (error) {
+    if (isReauthRequiredError(error)) {
+      return res.status(403).json({
+        code: 'CHAT_REAUTH_REQUIRED',
+        error: 'Uye listesi icin Google Chat baglantisini yeniden onaylayin.'
+      });
+    }
+    logger.error('Members list error', { error: error.message });
     res.status(500).json({ error: error.message });
   }
 });

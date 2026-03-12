@@ -30,6 +30,7 @@ jest.unstable_mockModule('../../lib/prisma.js', () => ({
       findMany: jest.fn(),
       findFirst: jest.fn(),
       upsert: jest.fn(),
+      update: jest.fn(),
     },
     chatMessage: {
       findMany: jest.fn(),
@@ -90,6 +91,7 @@ jest.unstable_mockModule('../../services/GoogleChatService.js', () => ({
   createOAuth2Client: jest.fn(),
   getAuthenticatedClient: jest.fn(() => ({ on: jest.fn() })),
   resolveBestSenderName: jest.fn(() => 'Test User'),
+  resolveSenderInfo: jest.fn(async () => ({ displayName: 'Test User', email: 'test@example.com' })),
   sanitizeSpaceDisplayName: jest.fn((name) => name),
   syncSpacesInBackground: jest.fn(() => Promise.resolve()),
   syncSpaceMessages: jest.fn(() => Promise.resolve()),
@@ -186,6 +188,8 @@ function mockSpace(overrides = {}) {
     displayName: 'Test Space',
     spaceType: 'ROOM',
     isActive: true,
+    messages: [],
+    lastReadAt: null,
     createdAt: new Date('2024-06-01'),
     _count: { messages: 5 },
     ...overrides,
@@ -336,7 +340,7 @@ describe('Google Chat Routes (/api/google-chat)', () => {
         .expect(302);
 
       expect(res.headers.location).toContain('chat=error');
-      expect(res.headers.location).toContain('Token%20exchange%20failed');
+      expect(res.headers.location).toContain('oauth_callback_failed');
     });
   });
 
@@ -723,6 +727,7 @@ describe('Google Chat Routes (/api/google-chat)', () => {
           text: 'Reply!',
           thread: { name: 'spaces/ABC123/threads/t1' },
         },
+        messageReplyOption: 'REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD',
       });
     });
 

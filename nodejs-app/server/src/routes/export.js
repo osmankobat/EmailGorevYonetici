@@ -13,7 +13,9 @@ router.get('/tasks/json', authenticate, async (req, res) => {
       include: {
         subtasks: true,
         notes: true,
-        taskTags: { include: { tag: true } }
+        taskTags: { include: { tag: true } },
+        assignee: { select: { username: true, fullName: true, email: true } },
+        createdBy: { select: { username: true, fullName: true, email: true } }
       }
     });
 
@@ -26,7 +28,12 @@ router.get('/tasks/json', authenticate, async (req, res) => {
         status: task.status,
         priority: task.priority,
         category: task.category,
+        startDate: task.startDate,
         dueDate: task.dueDate,
+        source: task.source,
+        assignee: task.assignee ? (task.assignee.fullName || task.assignee.username) : null,
+        createdBy: task.createdBy ? (task.createdBy.fullName || task.createdBy.username) : null,
+        completedAt: task.completedAt,
         progress: task.progress,
         estimatedHours: task.estimatedHours,
         tags: task.taskTags.map(tt => tt.tag.name),
@@ -53,17 +60,25 @@ router.get('/tasks/json', authenticate, async (req, res) => {
 router.get('/tasks/csv', authenticate, async (req, res) => {
   try {
     const tasks = await prisma.task.findMany({
-      include: { taskTags: { include: { tag: true } } }
+      include: {
+        taskTags: { include: { tag: true } },
+        assignee: { select: { username: true, fullName: true, email: true } },
+        createdBy: { select: { username: true, fullName: true, email: true } }
+      }
     });
 
-    const headers = ['Başlık', 'Açıklama', 'Durum', 'Öncelik', 'Kategori', 'Bitiş Tarihi', 'İlerleme', 'Etiketler'];
+    const headers = ['Başlık', 'Açıklama', 'Durum', 'Öncelik', 'Kategori', 'Başlangıç Tarihi', 'Bitiş Tarihi', 'Kaynak', 'Atanan Kişi', 'Oluşturan', 'İlerleme', 'Etiketler'];
     const rows = tasks.map(task => [
       `"${(task.title || '').replace(/"/g, '""')}"`,
       `"${(task.description || '').replace(/"/g, '""')}"`,
       task.status,
       task.priority,
       task.category,
+      task.startDate ? new Date(task.startDate).toLocaleDateString('tr-TR') : '',
       task.dueDate ? new Date(task.dueDate).toLocaleDateString('tr-TR') : '',
+      task.source || '',
+      task.assignee ? (task.assignee.fullName || task.assignee.username) : '',
+      task.createdBy ? (task.createdBy.fullName || task.createdBy.username) : '',
       task.progress,
       task.taskTags.map(tt => tt.tag.name).join(', ')
     ]);
@@ -103,7 +118,8 @@ router.post('/tasks/json', authenticate, zodValidate(importTasksSchema), async (
             dueDate: taskData.dueDate ? new Date(taskData.dueDate) : null,
             progress: taskData.progress || 0,
             estimatedHours: taskData.estimatedHours || 0,
-            assigneeId: req.user.id
+            assigneeId: req.user.id,
+            source: 'import'
           }
         });
 

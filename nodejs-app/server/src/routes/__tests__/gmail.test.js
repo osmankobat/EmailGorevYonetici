@@ -57,6 +57,9 @@ jest.unstable_mockModule('../../lib/prisma.js', () => ({
       update: jest.fn(),
       findMany: jest.fn(),
     },
+    notification: {
+      create: jest.fn(),
+    },
   },
 }));
 
@@ -124,6 +127,7 @@ function mockUser(overrides = {}) {
     gmailConnectedAt: new Date('2024-06-01'),
     gmailAutoSync: false,
     gmailSyncInterval: 1800,
+    gmailAutoTaskCreation: true,
     ...overrides,
   };
 }
@@ -197,9 +201,11 @@ describe('Gmail Routes (/api/gmail)', () => {
 
       expect(mockOAuth2Instance.generateAuthUrl).toHaveBeenCalledWith({
         access_type: 'offline',
+        prompt: 'consent',
         scope: [
           'https://www.googleapis.com/auth/gmail.readonly',
           'https://www.googleapis.com/auth/gmail.send',
+          'https://www.googleapis.com/auth/gmail.modify',
         ],
         state: '1',
       });
@@ -262,6 +268,7 @@ describe('Gmail Routes (/api/gmail)', () => {
 
     it('should redirect to error URL when getToken throws an error', async () => {
       mockOAuth2Instance.getToken.mockRejectedValue(new Error('invalid_grant'));
+      prisma.user.findUnique.mockResolvedValue(null);
 
       const res = await request(app)
         .get('/api/gmail/callback')
@@ -269,7 +276,15 @@ describe('Gmail Routes (/api/gmail)', () => {
         .expect(302);
 
       expect(res.headers.location).toContain('gmail=error');
-      expect(res.headers.location).toContain('invalid_grant');
+      expect(res.headers.location).toContain('oauth_invalid_grant');
+      expect(prisma.user.update).toHaveBeenCalledWith({
+        where: { id: 1 },
+        data: {
+          googleCredentials: null,
+          gmailConnectedAt: null,
+          gmailAutoSync: false,
+        },
+      });
     });
 
     it('should redirect to error URL when state is missing', async () => {
@@ -753,7 +768,7 @@ describe('Gmail Routes (/api/gmail)', () => {
         .expect(200);
 
       expect(res.headers['content-type']).toContain('application/octet-stream');
-      expect(res.headers['content-disposition']).toContain('attachment-att-unknown');
+      expect(res.headers['content-disposition']).toContain('dosya.octet-stream');
     });
   });
 
@@ -924,6 +939,7 @@ describe('Gmail Routes (/api/gmail)', () => {
         gmailConnectedAt: new Date('2024-06-01'),
         gmailAutoSync: true,
         gmailSyncInterval: 300,
+        gmailAutoTaskCreation: true,
       };
       prisma.user.findUnique.mockResolvedValue(userSelect);
 
@@ -949,6 +965,7 @@ describe('Gmail Routes (/api/gmail)', () => {
           gmailConnectedAt: true,
           gmailAutoSync: true,
           gmailSyncInterval: true,
+          gmailAutoTaskCreation: true,
         },
       });
 
@@ -1265,6 +1282,7 @@ describe('Gmail Routes (/api/gmail)', () => {
       prisma.user.update.mockResolvedValue({
         gmailAutoSync: true,
         gmailSyncInterval: 300,
+        gmailAutoTaskCreation: true,
       });
 
       const res = await request(app)
@@ -1278,7 +1296,7 @@ describe('Gmail Routes (/api/gmail)', () => {
       expect(prisma.user.update).toHaveBeenCalledWith({
         where: { id: 1 },
         data: { gmailAutoSync: true, gmailSyncInterval: 300 },
-        select: { gmailAutoSync: true, gmailSyncInterval: true },
+        select: { gmailAutoSync: true, gmailSyncInterval: true, gmailAutoTaskCreation: true },
       });
     });
 
@@ -1286,6 +1304,7 @@ describe('Gmail Routes (/api/gmail)', () => {
       prisma.user.update.mockResolvedValue({
         gmailAutoSync: false,
         gmailSyncInterval: 15,
+        gmailAutoTaskCreation: true,
       });
 
       await request(app)
@@ -1304,6 +1323,7 @@ describe('Gmail Routes (/api/gmail)', () => {
       prisma.user.update.mockResolvedValue({
         gmailAutoSync: false,
         gmailSyncInterval: 86400,
+        gmailAutoTaskCreation: true,
       });
 
       await request(app)
@@ -1322,6 +1342,7 @@ describe('Gmail Routes (/api/gmail)', () => {
       prisma.user.update.mockResolvedValue({
         gmailAutoSync: false,
         gmailSyncInterval: 1800,
+        gmailAutoTaskCreation: true,
       });
 
       await request(app)
@@ -1332,7 +1353,7 @@ describe('Gmail Routes (/api/gmail)', () => {
       expect(prisma.user.update).toHaveBeenCalledWith({
         where: { id: 1 },
         data: { gmailAutoSync: false },
-        select: { gmailAutoSync: true, gmailSyncInterval: true },
+        select: { gmailAutoSync: true, gmailSyncInterval: true, gmailAutoTaskCreation: true },
       });
     });
 
@@ -1534,6 +1555,7 @@ describe('Gmail Routes (/api/gmail)', () => {
       prisma.user.update.mockResolvedValue({
         gmailAutoSync: false,
         gmailSyncInterval: 1800,
+        gmailAutoTaskCreation: true,
       });
 
       await request(app)
@@ -1662,7 +1684,7 @@ describe('Gmail Routes (/api/gmail)', () => {
         id: 'att-pdf-001',
         filename: 'report.pdf',
         mimeType: 'application/pdf',
-        downloadUrl: '/api/gmail/messages/msg-att/attachments/att-pdf-001',
+        downloadUrl: '/api/gmail/messages/msg-att/attachments/att-pdf-001?fn=report.pdf',
       });
     });
   });

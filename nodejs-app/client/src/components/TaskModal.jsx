@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { X, Paperclip, Trash2, File } from 'lucide-react';
 import { useTaskStore } from '../store/taskStore';
 import api from '../services/api';
@@ -22,11 +22,17 @@ export default function TaskModal({ task, defaultDate, onClose }) {
     status: task?.status || 'pending',
     category: task?.category || 'general',
     dueDate: getDefaultDueDate(),
-    estimatedHours: task?.estimatedHours || 0
+    estimatedHours: task?.estimatedHours || 0,
+    assigneeId: task?.assigneeId || null
   });
   const [loading, setLoading] = useState(false);
   const [selectedFiles, setSelectedFiles] = useState([]);
   const fileInputRef = useRef(null);
+  const [users, setUsers] = useState([]);
+
+  useEffect(() => {
+    api.get('/auth/users').then(res => setUsers(res.data || [])).catch(() => {});
+  }, []);
 
   const handleFileSelect = (e) => {
     const files = Array.from(e.target.files);
@@ -132,9 +138,22 @@ export default function TaskModal({ task, defaultDate, onClose }) {
               <input type="date" className="input" value={form.dueDate} onChange={(e) => setForm({ ...form, dueDate: e.target.value })} />
             </div>
           </div>
-          <div>
-            <label className="block text-sm font-medium mb-1 text-gray-700 dark:text-gray-200">Tahmini Süre (saat)</label>
-            <input type="number" className="input" min="0" step="0.5" value={form.estimatedHours} onChange={(e) => setForm({ ...form, estimatedHours: parseFloat(e.target.value) || 0 })} />
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium mb-1 text-gray-700 dark:text-gray-200">Tahmini Süre (saat)</label>
+              <input type="number" className="input" min="0" step="0.5" value={form.estimatedHours} onChange={(e) => setForm({ ...form, estimatedHours: parseFloat(e.target.value) || 0 })} />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1 text-gray-700 dark:text-gray-200">Atanan Kişi</label>
+              <select className="input" value={form.assigneeId || ''} onChange={(e) => setForm({ ...form, assigneeId: e.target.value ? parseInt(e.target.value) : null })}>
+                <option value="">Bana ata (varsayılan)</option>
+                {users.map(user => (
+                  <option key={user.id} value={user.id}>
+                    {user.fullName || user.username} (@{user.username})
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           {/* File Attachments */}

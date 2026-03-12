@@ -3,6 +3,7 @@ import prisma from '../lib/prisma.js';
 import { authenticate } from '../middleware/auth.js';
 import { zodValidate } from '../middleware/zodValidation.js';
 import { reminderScheduler } from '../services/reminderScheduler.js';
+import { sseManager } from '../services/sseManager.js';
 
 const router = Router();
 
@@ -149,8 +150,8 @@ router.get('/stream', authenticate, (req, res) => {
   // Send initial connection message
   res.write(`data: ${JSON.stringify({ type: 'connected' })}\n\n`);
 
-  // Register client
-  reminderScheduler.addClient(req.user.id, res);
+  // Register client via centralized SSE manager
+  sseManager.addClient(req.user.id, res);
 
   // Keep alive
   const keepAlive = setInterval(() => {
@@ -159,7 +160,7 @@ router.get('/stream', authenticate, (req, res) => {
 
   req.on('close', () => {
     clearInterval(keepAlive);
-    reminderScheduler.removeClient(req.user.id);
+    sseManager.removeClient(req.user.id, res);
   });
 });
 

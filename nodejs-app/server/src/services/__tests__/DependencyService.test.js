@@ -5,28 +5,30 @@
  */
 
 import { jest } from '@jest/globals';
-import DependencyService from '../DependencyService.js';
-import prisma from '../../lib/prisma.js';
 
-// Mock Prisma
-jest.mock('../../lib/prisma.js', () => ({
-  __esModule: true,
-  default: {
-    task: {
-      findUnique: jest.fn(),
-      findMany: jest.fn(),
-    },
-    taskDependency: {
-      findUnique: jest.fn(),
-      findMany: jest.fn(),
-      create: jest.fn(),
-      delete: jest.fn(),
-    },
-    activity: {
-      create: jest.fn(),
-    },
+const mockPrisma = {
+  task: {
+    findUnique: jest.fn(),
+    findMany: jest.fn(),
   },
+  taskDependency: {
+    findUnique: jest.fn(),
+    findMany: jest.fn(),
+    create: jest.fn(),
+    delete: jest.fn(),
+  },
+  activity: {
+    create: jest.fn(),
+  },
+};
+
+jest.unstable_mockModule('../../lib/prisma.js', () => ({
+  __esModule: true,
+  default: mockPrisma,
 }));
+
+const { default: prisma } = await import('../../lib/prisma.js');
+const { default: DependencyService } = await import('../DependencyService.js');
 
 describe('DependencyService', () => {
   beforeEach(() => {
@@ -670,12 +672,14 @@ describe('DependencyService', () => {
 
   describe('wouldCreateCycle - advanced cases', () => {
     it('should detect indirect cycle (A->B->C, trying C->A)', async () => {
-      // Mock: Task 1 -> Task 2 -> Task 3
-      // Trying to add: Task 3 -> Task 1 (would create cycle)
+      // Existing graph: 1 -> 2 -> 3 (task depends on dependsOnTaskId)
+      // Trying to add: 3 -> 1 should create a cycle.
       prisma.taskDependency.findMany
-        .mockResolvedValueOnce([]) // First call for dependsOnTaskId (3)
-        .mockResolvedValueOnce([{ taskId: 2, dependsOnTaskId: 1 }]) // Task 2 depends on 1
-        .mockResolvedValueOnce([{ taskId: 3, dependsOnTaskId: 2 }]); // Task 3 depends on 2
+        .mockResolvedValueOnce([{ dependsOnTaskId: 2 }]) // deps of task 1
+        .mockResolvedValueOnce([{ dependsOnTaskId: 3 }]) // dfs deps of task 2
+        .mockResolvedValueOnce([]) // dfs deps of task 3
+        .mockResolvedValueOnce([{ dependsOnTaskId: 2 }]) // checkPath deps of task 1
+        .mockResolvedValueOnce([{ dependsOnTaskId: 3 }]); // checkPath deps of task 2
 
       const result = await DependencyService.wouldCreateCycle(3, 1);
       expect(result).toBe(true);

@@ -94,7 +94,9 @@ export async function createTask(data, currentUser) {
   const task = await prisma.task.create({
     data: {
       ...data,
-      assigneeId: data.assigneeId || currentUser.id
+      assigneeId: data.assigneeId || currentUser.id,
+      createdById: currentUser.id,
+      startDate: data.startDate || new Date()
     },
     include: { assignee: true }
   });
@@ -105,13 +107,33 @@ export async function createTask(data, currentUser) {
       version: 1,
       changeType: 'created',
       changeDescription: 'Görev oluşturuldu',
-      changedBy: currentUser.email
+      changedBy: currentUser.email,
+      changedById: currentUser.id
     }
   });
 
   // Email notification if assigned to someone else
   if (task.assigneeId && task.assigneeId !== currentUser.id && task.assignee) {
     emailService.sendTaskAssignedEmail(task, task.assignee, currentUser);
+    // In-app notification
+    await prisma.notification.create({
+      data: {
+        userId: task.assigneeId,
+        type: 'assignment',
+        taskId: task.id,
+        message: `${currentUser.fullName || currentUser.username} size "${task.title}" görevini atadı`
+      }
+    });
+    // SSE real-time push
+    const { sseManager } = await import('./sseManager.js');
+    sseManager.broadcast(task.assigneeId, {
+      type: 'notification',
+      payload: {
+        type: 'assignment',
+        taskId: task.id,
+        message: `${currentUser.fullName || currentUser.username} size "${task.title}" görevini atadı`
+      }
+    });
   }
 
   return task;
@@ -146,7 +168,8 @@ export async function updateTask(id, updates, currentUser) {
           fieldName: key,
           oldValue: String(existing[key] ?? ''),
           newValue: String(value ?? ''),
-          changedBy: currentUser.email
+          changedBy: currentUser.email,
+          changedById: currentUser.id
         }
       });
     }
@@ -166,6 +189,24 @@ export async function updateTask(id, updates, currentUser) {
     const newAssignee = await prisma.user.findUnique({ where: { id: updates.assigneeId } });
     if (newAssignee && newAssignee.id !== currentUser.id) {
       emailService.sendTaskAssignedEmail(task, newAssignee, currentUser);
+      // In-app notification
+      await prisma.notification.create({
+        data: {
+          userId: newAssignee.id,
+          type: 'assignment',
+          taskId: id,
+          message: `${currentUser.fullName || currentUser.username} size "${task.title}" görevini atadı`
+        }
+      });
+      const { sseManager } = await import('./sseManager.js');
+      sseManager.broadcast(newAssignee.id, {
+        type: 'notification',
+        payload: {
+          type: 'assignment',
+          taskId: id,
+          message: `${currentUser.fullName || currentUser.username} size "${task.title}" görevini atadı`
+        }
+      });
     }
   }
 

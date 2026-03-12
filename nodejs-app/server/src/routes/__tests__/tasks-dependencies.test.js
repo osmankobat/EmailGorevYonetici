@@ -15,37 +15,39 @@ import { jest } from '@jest/globals';
 import request from 'supertest';
 import express from 'express';
 import fc from 'fast-check';
-import tasksRouter from '../tasks.js';
-import prisma from '../../lib/prisma.js';
 import jwt from 'jsonwebtoken';
 
-// Mock Prisma
-jest.mock('../../lib/prisma.js', () => ({
-  __esModule: true,
-  default: {
-    task: {
-      findUnique: jest.fn(),
-      findMany: jest.fn(),
-      create: jest.fn(),
-      update: jest.fn(),
-      delete: jest.fn(),
-      updateMany: jest.fn(),
-      deleteMany: jest.fn(),
-    },
-    taskDependency: {
-      findUnique: jest.fn(),
-      findMany: jest.fn(),
-      create: jest.fn(),
-      delete: jest.fn(),
-    },
-    activity: {
-      create: jest.fn(),
-    },
-    taskHistory: {
-      create: jest.fn(),
-    },
+const prismaMock = {
+  task: {
+    findUnique: jest.fn(),
+    findMany: jest.fn(),
+    create: jest.fn(),
+    update: jest.fn(),
+    delete: jest.fn(),
+    updateMany: jest.fn(),
+    deleteMany: jest.fn(),
   },
+  taskDependency: {
+    findUnique: jest.fn(),
+    findMany: jest.fn(),
+    create: jest.fn(),
+    delete: jest.fn(),
+  },
+  activity: {
+    create: jest.fn(),
+  },
+  taskHistory: {
+    create: jest.fn(),
+  },
+};
+
+await jest.unstable_mockModule('../../lib/prisma.js', () => ({
+  __esModule: true,
+  default: prismaMock,
 }));
+
+const { default: tasksRouter } = await import('../tasks.js');
+const { default: prisma } = await import('../../lib/prisma.js');
 
 // Create test app
 const createTestApp = () => {
@@ -92,7 +94,8 @@ describe('POST /api/tasks/:id/dependencies', () => {
         .expect(400);
 
       expect(response.body).toHaveProperty('error');
-      expect(response.body.error).toContain('dependsOnTaskId is required');
+      expect(response.body.error).toBe('Validation failed');
+      expect(response.body).toHaveProperty('details');
     });
 
     it('should return 404 when task does not exist', async () => {
@@ -316,7 +319,8 @@ describe('POST /api/tasks/:id/dependencies', () => {
       // Task 2 depends on Task 3 (no cycle back to Task 1)
       prisma.taskDependency.findMany
         .mockResolvedValueOnce([{ taskId: 2, dependsOnTaskId: 3 }])
-        .mockResolvedValueOnce([]); // Task 3 has no dependencies
+        .mockResolvedValueOnce([]) // Task 3 has no dependencies
+        .mockResolvedValueOnce([]); // checkPath(2 -> 1)
 
       const mockDependency = {
         id: 4,
@@ -349,8 +353,8 @@ describe('POST /api/tasks/:id/dependencies', () => {
      * For any two tasks, when a dependency is created and queried,
      * the same dependency relationship should be returned.
      */
-    it('Property 3: Dependency round-trip - created dependency should match when retrieved', () => {
-      fc.assert(
+    it('Property 3: Dependency round-trip - created dependency should match when retrieved', async () => {
+      await fc.assert(
         fc.asyncProperty(
           fc.integer({ min: 1, max: 1000 }),
           fc.integer({ min: 1, max: 1000 }),
@@ -402,8 +406,8 @@ describe('POST /api/tasks/:id/dependencies', () => {
      * For any dependency addition attempt, if it would create a cycle,
      * the system should reject it.
      */
-    it('Property 6: Circular dependency prevention - cycles should be rejected', () => {
-      fc.assert(
+    it('Property 6: Circular dependency prevention - cycles should be rejected', async () => {
+      await fc.assert(
         fc.asyncProperty(
           fc.integer({ min: 1, max: 100 }),
           async (taskId) => {
@@ -1437,8 +1441,8 @@ describe('DELETE /api/tasks/:id/dependencies/:depId', () => {
      * For any dependency, when it is deleted, it should be removed from the database
      * and no longer appear in dependency queries.
      */
-    it('Property 5: Cascade delete - deleted dependency should not exist', () => {
-      fc.assert(
+    it('Property 5: Cascade delete - deleted dependency should not exist', async () => {
+      await fc.assert(
         fc.asyncProperty(
           fc.integer({ min: 1, max: 1000 }),
           fc.integer({ min: 1, max: 1000 }),
@@ -1489,8 +1493,8 @@ describe('DELETE /api/tasks/:id/dependencies/:depId', () => {
      * For any dependency removal, an activity log entry should be created
      * recording the action.
      */
-    it('Property: Activity logging - all dependency removals should be logged', () => {
-      fc.assert(
+    it('Property: Activity logging - all dependency removals should be logged', async () => {
+      await fc.assert(
         fc.asyncProperty(
           fc.integer({ min: 1, max: 100 }),
           fc.integer({ min: 1, max: 100 }),
@@ -1545,8 +1549,8 @@ describe('DELETE /api/tasks/:id/dependencies/:depId', () => {
      * For any dependency deletion attempt, the dependency must belong to
      * the specified task, otherwise the operation should be rejected.
      */
-    it('Property: Ownership validation - dependency must belong to task', () => {
-      fc.assert(
+    it('Property: Ownership validation - dependency must belong to task', async () => {
+      await fc.assert(
         fc.asyncProperty(
           fc.integer({ min: 1, max: 100 }),
           fc.integer({ min: 1, max: 100 }),
@@ -1677,13 +1681,13 @@ describe('DELETE /api/tasks/:id/dependencies/:depId', () => {
         new Error('Activity logging failed')
       );
 
-      // Should still return 500 because activity logging is part of the operation
+      // Activity logging failure should not fail the dependency removal operation
       const response = await request(app)
         .delete('/api/tasks/1/dependencies/1')
         .set('Authorization', `Bearer ${token}`)
-        .expect(500);
+        .expect(200);
 
-      expect(response.body).toHaveProperty('error');
+      expect(response.body).toEqual({ success: true, message: 'Dependency removed' });
     });
 
     it('should validate dependency belongs to correct task before deletion', async () => {
@@ -2459,8 +2463,8 @@ describe('GET /api/tasks/:id/blocked-tasks', () => {
      * For any task, all returned blocked tasks should have incomplete dependencies
      * and should not be in 'completed' status.
      */
-    it('Property: All blocked tasks must have incomplete dependencies and not be completed', () => {
-      fc.assert(
+    it('Property: All blocked tasks must have incomplete dependencies and not be completed', async () => {
+      await fc.assert(
         fc.asyncProperty(
           fc.integer({ min: 1, max: 100 }),
           fc.constantFrom('pending', 'in-progress', 'completed'),
@@ -2492,23 +2496,36 @@ describe('GET /api/tasks/:id/blocked-tasks', () => {
               });
             }
 
-            let mockCallIndex = 0;
-            prisma.taskDependency.findMany.mockImplementation(() => {
-              mockCallIndex++;
-              if (mockCallIndex === 1) {
-                return Promise.resolve(dependentTasks);
-              }
-              // For subsequent calls (checking dependencies of dependent tasks)
-              return Promise.resolve([
-                {
-                  taskId: taskId + mockCallIndex,
-                  dependsOnTaskId: taskId,
-                  dependsOnTask: {
-                    id: taskId,
-                    status: taskStatus
-                  }
+            prisma.taskDependency.findMany.mockImplementation((query = {}) => {
+              const where = query.where || {};
+
+              // Direct dependents query
+              if (Object.prototype.hasOwnProperty.call(where, 'dependsOnTaskId')) {
+                if (where.dependsOnTaskId === taskId) {
+                  return Promise.resolve(dependentTasks);
                 }
-              ]);
+                // Prevent unbounded recursive growth for nested traversals
+                return Promise.resolve([]);
+              }
+
+              // Dependency-status query for a dependent task
+              if (Object.prototype.hasOwnProperty.call(where, 'taskId')) {
+                if (dependentTasks.some((dep) => dep.taskId === where.taskId)) {
+                  return Promise.resolve([
+                    {
+                      taskId: where.taskId,
+                      dependsOnTaskId: taskId,
+                      dependsOnTask: {
+                        id: taskId,
+                        status: taskStatus
+                      }
+                    }
+                  ]);
+                }
+                return Promise.resolve([]);
+              }
+
+              return Promise.resolve([]);
             });
 
             const response = await request(app)
@@ -2536,8 +2553,8 @@ describe('GET /api/tasks/:id/blocked-tasks', () => {
      * For any valid task ID, the response should always have the correct structure
      * with taskId and blockedTasks array.
      */
-    it('Property: Response structure should be consistent for all valid tasks', () => {
-      fc.assert(
+    it('Property: Response structure should be consistent for all valid tasks', async () => {
+      await fc.assert(
         fc.asyncProperty(
           fc.integer({ min: 1, max: 1000 }),
           async (taskId) => {
@@ -2572,8 +2589,8 @@ describe('GET /api/tasks/:id/blocked-tasks', () => {
      * For any task, the blocked tasks list should not contain duplicates,
      * even in complex dependency graphs.
      */
-    it('Property: Blocked tasks list should never contain duplicates', () => {
-      fc.assert(
+    it('Property: Blocked tasks list should never contain duplicates', async () => {
+      await fc.assert(
         fc.asyncProperty(
           fc.integer({ min: 1, max: 100 }),
           async (taskId) => {
